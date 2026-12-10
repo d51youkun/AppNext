@@ -11,15 +11,23 @@
       "bundleIdentifier": "com.kdt.livecontainer",
       "developerName": "d51youkun",
       "subtitle": "iOSアプリを実際にインストールせずに実行できます",
-      "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。LiveContainer と SideStore を土台に、日本語化・青テーマ・新しいアイコンを適用し、JITデバッガ（StikDebug）を同梱しています。\n\nバンドルIDなどの AppID は公式のまま変更していません。",
-      "version": "1.0.0",
-      "versionDate": "2026-12-10T09:24:00Z",
-      "versionDescription": "AppNext 1.0.0：公式 LiveContainer+SideStore nightly のリブランド版（日本語化／デフォルト色を青に／表示名と可視表記を AppNext に統一／アイコン差し替え／StikDebug 同梱）。Apple ID ログイン等の仕組みは公式のままです。",
-      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.0.0/AppNext.ipa",
+      "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。LiveContainer を土台に内蔵ストアとして AltStore を同梱し、日本語化・青テーマ・新しいアイコンを適用、JITデバッガ（StikDebug）も同梱しています。\n\nバンドルIDなどの AppID は公式のまま変更していません。",
+      "version": "1.1.0",
+      "versionDate": "2026-12-10T11:20:55Z",
+      "versionDescription": "AppNext 1.1.0：内蔵ストアを AltStore 2.3.3 に戻しました（SideStore のサインインが anisette で失敗するため）。ログインは AltStore 方式、既定ソースは AppNext ソースのみ、日本語化・青テーマ（#007AFF）・表示名とアイコンは AppNext、StikDebug 同梱。",
+      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.1.0/AppNext.ipa",
       "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
       "tintColor": "#007AFF",
-      "size": 39526017,
+      "size": 61397457,
       "versions": [
+        {
+          "version": "1.1.0",
+          "date": "2026-12-10T11:20:55Z",
+          "localizedDescription": "AppNext 1.1.0：内蔵ストアを AltStore 2.3.3 に戻しました（SideStore のサインインが anisette で失敗するため）。ログインは AltStore 方式、既定ソースは AppNext ソースのみ、日本語化・青テーマ（#007AFF）・表示名とアイコンは AppNext、StikDebug 同梱。",
+          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.1.0/AppNext.ipa",
+          "size": 61397457,
+          "buildVersion": "1.1.0"
+        },
         {
           "version": "1.0.0",
           "date": "2026-12-10T09:24:00Z",
@@ -97,6 +105,16 @@
     "com.imxieyi.andarium"
   ],
   "news": [
+    {
+      "appID": "com.kdt.livecontainer",
+      "caption": "AppNext 1.1.0 を公開しました。内蔵ストアが AltStore に戻り、ログインできるようになりました。",
+      "date": "2026-12-10T11:20:55Z",
+      "identifier": "appnext-1.1.0-release",
+      "imageURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "notify": false,
+      "tintColor": "#007AFF",
+      "title": "AppNext 1.1.0"
+    },
     {
       "appID": "com.kdt.livecontainer",
       "caption": "AppNext 1.0.0 を公開しました。",
