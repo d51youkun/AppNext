@@ -192,6 +192,17 @@ def step_infoplist_strings(tree):
         if not os.path.exists(p):
             continue
         raw = open(p, 'rb').read()
+        if raw[:6] == b'bplist':
+            d = plistlib.loads(raw)
+            if not isinstance(d, dict) or not any(
+                    k in d for k in ('CFBundleName', 'CFBundleDisplayName')):
+                fail(f'{p}: no CFBundleName entry to rewrite')
+            for k in ('CFBundleName', 'CFBundleDisplayName'):
+                if k in d:
+                    d[k] = NEW_NAME
+            open(p, 'wb').write(plistlib.dumps(d, fmt=plistlib.FMT_BINARY))
+            count += 1
+            continue
         encoding = 'utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8'
         try:
             text = raw.decode(encoding)
