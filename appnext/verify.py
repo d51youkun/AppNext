@@ -50,6 +50,14 @@ def main():
     check('existing scheme kept', 'livecontainer' in schemes, str(schemes))
     check('altstore schemes present',
           'altstore' in schemes and 'altstore-classic' in schemes)
+    doc_utis = {t for entry in info.get('CFBundleDocumentTypes', [])
+                for t in entry.get('LSItemContentTypes', [])}
+    check('certificate document types declared',
+          {'com.rsa.pkcs-12', 'com.apple.mobileprovision',
+           'public.zip-archive'} <= doc_utis, str(sorted(doc_utis)))
+    check('file sharing on (証明書 folder visible in Files)',
+          info.get('UIFileSharingEnabled') is True and
+          info.get('LSSupportsOpeningDocumentsInPlace') is True)
 
     ja = plist('ja.lproj/Localizable.strings')
     en = plist('en.lproj/Localizable.strings')
@@ -97,7 +105,11 @@ def main():
     for needle in (b'group.com.rileytestut.AltStore', b'devicePairingFile',
                    b'prefersRemoteAltServer', b'AppGroup/%@',
                    b'raw.githubusercontent.com/d51youkun/AppNext',
-                   b'AppNextSourceRedirectProtocol'):
+                   b'AppNextSourceRedirectProtocol',
+                   b'SSCertificateImportScan',
+                   b'signingCertificate',
+                   '証明書'.encode('utf-8'),
+                   b'AltStoreSigningCertificate.p12'):
         check(f'hook trace {needle.decode()}', needle in support)
     check('no store color hook', b'hook_colorNamed' not in support)
 
