@@ -108,10 +108,18 @@ jobs:
       - name: Archive host
         working-directory: upstream
         run: |
-          set -o pipefail
+          set +e
           xcodebuild archive -archivePath ../archive \
             -scheme LiveContainer -project LiveContainer.xcodeproj \
-            -sdk iphoneos -arch arm64 -configuration Release | xcpretty
+            -sdk iphoneos -arch arm64 -configuration Release \
+            > ../xcodebuild.log 2>&1
+          status=$?
+          xcpretty < ../xcodebuild.log
+          if [ $status -ne 0 ]; then
+            echo '--- xcodebuild errors (raw) ---'
+            grep -E 'error:|fatal error' ../xcodebuild.log | head -50
+          fi
+          exit $status
 
       - name: Fetch builtin store, debugger and packaging tools
         run: |
