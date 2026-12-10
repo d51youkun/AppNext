@@ -207,6 +207,37 @@ def step_host(app, version, assets):
     info['CFBundleShortVersionString'] = version
     info['CFBundleVersion'] = version
     info['ALTAppGroups'] = [APP_GROUP]
+    # Certificate import: declare .p12/.mobileprovision/.zip so the
+    # Files app and document pickers offer them to AppNext (the
+    # folder-based import in SideStoreSupport does the actual work;
+    # this only stops the files being greyed out / unopenable).
+    doc_types = info.setdefault('CFBundleDocumentTypes', [])
+    declared = {t for entry in doc_types
+                for t in entry.get('LSItemContentTypes', [])}
+    for type_name, uti in (('Signing Certificate', 'com.rsa.pkcs-12'),
+                           ('Provisioning Profile',
+                            'com.apple.mobileprovision'),
+                           ('Certificate Package', 'public.zip-archive')):
+        if uti not in declared:
+            doc_types.append({'CFBundleTypeName': type_name,
+                              'CFBundleTypeRole': 'Viewer',
+                              'LSHandlerRank': 'Alternate',
+                              'LSItemContentTypes': [uti]})
+    imported = info.setdefault('UTImportedTypeDeclarations', [])
+    imported_ids = {d.get('UTTypeIdentifier') for d in imported}
+    for uti, ext, desc in (
+            ('com.rsa.pkcs-12', 'p12', 'Signing Certificate'),
+            ('com.apple.mobileprovision', 'mobileprovision',
+             'Provisioning Profile')):
+        if uti not in imported_ids:
+            imported.append({
+                'UTTypeIdentifier': uti,
+                'UTTypeDescription': desc,
+                'UTTypeConformsTo': ['public.data'],
+                'UTTypeTagSpecification': {
+                    'public.filename-extension': ext}})
+    info['UIFileSharingEnabled'] = True
+    info['LSSupportsOpeningDocumentsInPlace'] = True
     schemes = []
     for t in info.get('CFBundleURLTypes', []):
         schemes += t.get('CFBundleURLSchemes', [])
