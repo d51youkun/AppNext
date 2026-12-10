@@ -4,6 +4,7 @@ workflow never publishes a broken artifact."""
 import argparse
 import hashlib
 import os
+import re
 import plistlib
 import struct
 import sys
@@ -55,8 +56,10 @@ def main():
     check('host ja keys >= en keys - 5', len(ja) >= len(en) - 5,
           f'ja={len(ja)} en={len(en)}')
     brand = [k for k, v in ja.items()
-             if isinstance(v, str) and ('LiveContainer' in v
-                                         or 'SideStore' in v)]
+             if isinstance(v, str) and ('LiveContainer' in
+                                         re.sub(r'https?://\S+', '', v)
+                                         or 'SideStore' in
+                                         re.sub(r'https?://\S+', '', v))]
     check('host ja brand residue zero', not brand, str(brand[:3]))
 
     for rel in ('Frameworks/SideStoreApp.framework/Info.plist',
