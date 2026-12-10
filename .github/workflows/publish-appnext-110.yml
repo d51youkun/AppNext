@@ -15,11 +15,17 @@ jobs:
         with:
           ref: appnext-staging
 
+      - name: Reassemble IPA from staged parts
+        run: |
+          ls -la
+          cat AppNext.ipa.part* > AppNext.ipa
+          ls -la AppNext.ipa
+          echo "23f0a484eb8500b48423520e90aa8ba7a94f0bcf997986bf4612bbb5d58b883f  AppNext.ipa" | sha256sum -c -
+
       - name: Create or update the appnext-1.1.0 release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la AppNext.ipa release_notes_110.md
           if gh release view appnext-1.1.0 --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload appnext-1.1.0 AppNext.ipa --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit appnext-1.1.0 --title "AppNext 1.1.0" --notes-file release_notes_110.md --repo "$GITHUB_REPOSITORY"
