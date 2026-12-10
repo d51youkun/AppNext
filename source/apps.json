@@ -1,0 +1,131 @@
+{
+  "name": "AppNext ソース",
+  "identifier": "com.d51youkun.appnext.source",
+  "subtitle": "AppNext・KernelPlus・Kernariumの配布ソース",
+  "description": "AppNext（iOSアプリコンテナ）と、KernelPlus（iPad用ローカルAIチャット）、Kernarium（Android実行環境）の配布ソースです。各アプリは GitHub の最新 Release に追随します。AppNext のアップデートもこのソース経由で配信します。",
+  "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+  "tintColor": "#007AFF",
+  "apps": [
+    {
+      "name": "AppNext",
+      "bundleIdentifier": "com.kdt.livecontainer",
+      "developerName": "d51youkun",
+      "subtitle": "iOSアプリを実際にインストールせずに実行できます",
+      "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。LiveContainer と SideStore を土台に、日本語化・青テーマ・新しいアイコンを適用し、JITデバッガ（StikDebug）を同梱しています。\n\nバンドルIDなどの AppID は公式のまま変更していません。",
+      "version": "1.0.0",
+      "versionDate": "2026-12-10T09:24:00Z",
+      "versionDescription": "AppNext 1.0.0：公式 LiveContainer+SideStore nightly のリブランド版（日本語化／デフォルト色を青に／表示名と可視表記を AppNext に統一／アイコン差し替え／StikDebug 同梱）。Apple ID ログイン等の仕組みは公式のままです。",
+      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.0.0/AppNext.ipa",
+      "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "tintColor": "#007AFF",
+      "size": 39526017,
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-10T09:24:00Z",
+          "localizedDescription": "AppNext 1.0.0 を公開しました。公式 LiveContainer+SideStore nightly を土台に、日本語化・青テーマ・AppNext 表記・新アイコン・StikDebug 同梱を行った初版です。",
+          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.0.0/AppNext.ipa",
+          "size": 39526017,
+          "buildVersion": "1.0.0"
+        }
+      ]
+    },
+    {
+      "bundleIdentifier": "com.kernelplus.app",
+      "developerName": "d51youkun",
+      "downloadURL": "https://github.com/d51youkun/KernelPlus/releases/download/build-193/KernelPlus.ipa",
+      "iconURL": "https://raw.githubusercontent.com/d51youkun/KernelPlus/main/KernelPlusApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "localizedDescription": "iPad専用ローカルAIチャット。GGUFモデルをこの iPad 上で推論します。モデルはカタログからアプリ内ダウンロードで揃えられます。画像生成（SDXS-512／SDXL-Turbo）にも対応。",
+      "name": "KernelPlus",
+      "size": 19608610,
+      "tintColor": "#007AFF",
+      "version": "1.14.0",
+      "versionDate": "2026-12-08T07:46:25Z",
+      "versionDescription": "KernelPlus build  を公開しました。",
+      "versions": [
+        {
+          "date": "2026-12-08T07:46:25Z",
+          "downloadURL": "https://github.com/d51youkun/KernelPlus/releases/download/build-193/KernelPlus.ipa",
+          "localizedDescription": "KernelPlus build  を公開しました。",
+          "size": 19608610,
+          "version": "1.14.0"
+        },
+        {
+          "buildVersion": "160",
+          "date": "2026-12-07T12:39:09Z",
+          "downloadURL": "https://github.com/d51youkun/KernelPlus/releases/download/build-160/KernelPlus.ipa",
+          "localizedDescription": "KernelPlus build 160 を公開しました。",
+          "size": 12225864,
+          "version": "1.14.0"
+        }
+      ]
+    },
+    {
+      "bundleIdentifier": "com.imxieyi.andarium",
+      "developerName": "d51youkun",
+      "downloadURL": "https://github.com/d51youkun/Kernarium/releases/download/fork-andarium-1.2-7ad093de945c5597cff6b20083dee1239b1d28c6/Andarium-1.2-21-unsigned.ipa",
+      "iconURL": "https://raw.githubusercontent.com/d51youkun/Kernarium/main/sideload/andarium.png",
+      "localizedDescription": "開発中の Android 実行環境。ユーザーモード Linux 上で LineageOS（Android）をフルシステムで動かし、APK そのものを実行します。Windows 11 の JIT 付き実行も目標に開発中です。配布 IPA は未署名（約1.27GB）で、インストール時に署名されます。",
+      "name": "Kernarium",
+      "size": 1286161248,
+      "tintColor": "#007AFF",
+      "version": "1.1",
+      "versionDate": "2026-12-07T12:53:17Z",
+      "versionDescription": "開発中の Kernarium 最新ビルド（build ）です。",
+      "versions": [
+        {
+          "date": "2026-12-07T12:53:17Z",
+          "downloadURL": "https://github.com/d51youkun/Kernarium/releases/download/fork-andarium-1.2-7ad093de945c5597cff6b20083dee1239b1d28c6/Andarium-1.2-21-unsigned.ipa",
+          "localizedDescription": "開発中の Kernarium 最新ビルド（build ）です。",
+          "size": 1286161248,
+          "version": "1.1"
+        },
+        {
+          "buildVersion": "20",
+          "date": "2026-11-30T07:42:10Z",
+          "downloadURL": "https://github.com/d51youkun/Kernarium/releases/download/fork-andarium-1.1-439ebf4e97168b06f321dbe03b2915f2fbb8ae98/Andarium-1.1-20-unsigned.ipa",
+          "localizedDescription": "開発中の Kernarium 最新ビルド（build 20）です。",
+          "size": 1265929950,
+          "version": "1.1"
+        }
+      ]
+    }
+  ],
+  "featuredApps": [
+    "com.kdt.livecontainer",
+    "com.kernelplus.app",
+    "com.imxieyi.andarium"
+  ],
+  "news": [
+    {
+      "appID": "com.kdt.livecontainer",
+      "caption": "AppNext 1.0.0 を公開しました。",
+      "date": "2026-12-10T09:24:00Z",
+      "identifier": "appnext-1.0.0-release",
+      "imageURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "notify": false,
+      "tintColor": "#007AFF",
+      "title": "AppNext 1.0.0"
+    },
+    {
+      "appID": "com.kernelplus.app",
+      "caption": "KernelPlus build  を公開しました。",
+      "date": "2026-12-08T07:46:25Z",
+      "identifier": "usersource-kernelplus-build-193",
+      "imageURL": "https://raw.githubusercontent.com/d51youkun/KernelPlus/main/KernelPlusApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "notify": false,
+      "tintColor": "#007AFF",
+      "title": "KernelPlus 1.14.0"
+    },
+    {
+      "appID": "com.imxieyi.andarium",
+      "caption": "開発中の Kernarium 最新ビルド（build ）です。",
+      "date": "2026-12-07T12:53:17Z",
+      "identifier": "usersource-kernarium-fork-andarium-1.2-7ad093de945c5597cff6b20083dee1239b1d28c6",
+      "imageURL": "https://raw.githubusercontent.com/d51youkun/Kernarium/main/sideload/andarium.png",
+      "notify": false,
+      "tintColor": "#007AFF",
+      "title": "Kernarium 1.1"
+    }
+  ]
+}

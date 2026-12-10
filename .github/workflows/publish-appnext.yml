@@ -1,0 +1,24 @@
+name: Publish AppNext Release Assets
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: appnext-staging
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la
+          gh release upload appnext-1.0.0 AppNext.ipa --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload nightly apps_esign.json --clobber --repo "$GITHUB_REPOSITORY"
