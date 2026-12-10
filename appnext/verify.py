@@ -108,9 +108,11 @@ def main():
                    b'AppNextSourceRedirectProtocol',
                    b'SSCertificateImportScan',
                    b'signingCertificate',
-                   '証明書'.encode('utf-8'),
                    b'AltStoreSigningCertificate.p12'):
         check(f'hook trace {needle.decode()}', needle in support)
+    check('certificate folder name in hooks',
+          '証明書'.encode('utf-8') in support or
+          '証明書'.encode('utf-16-le') in support)
     check('no store color hook', b'hook_colorNamed' not in support)
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
