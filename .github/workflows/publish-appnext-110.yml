@@ -1,0 +1,28 @@
+name: Publish AppNext 1.1.0
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: appnext-staging
+
+      - name: Create or update the appnext-1.1.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la AppNext.ipa release_notes_110.md
+          if gh release view appnext-1.1.0 --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload appnext-1.1.0 AppNext.ipa --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit appnext-1.1.0 --title "AppNext 1.1.0" --notes-file release_notes_110.md --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create appnext-1.1.0 AppNext.ipa --title "AppNext 1.1.0" --notes-file release_notes_110.md --repo "$GITHUB_REPOSITORY"
+          fi
