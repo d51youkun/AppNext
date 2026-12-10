@@ -184,7 +184,9 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "AppNext $VERSION" \
             --notes-file release_notes.md
+          store_version=$(python3 -c "import plistlib,glob;print(plistlib.load(open(glob.glob('altstore-extract/Payload/*.app/Info.plist')[0],'rb'))['CFBundleShortVersionString'])")
           python3 appnext/update_source.py \
+            --store-version "$store_version" \
             --source source/apps.json \
             --version "$VERSION" \
             --size "$size" \
