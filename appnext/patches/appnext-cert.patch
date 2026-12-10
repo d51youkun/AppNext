@@ -1,6 +1,6 @@
 --- a/SideStoreSupport/SideStoreHooks.m
 +++ b/SideStoreSupport/SideStoreHooks.m
-@@ -537,10 +537,560 @@
+@@ -537,10 +537,570 @@
  
  @end
  
@@ -84,15 +84,25 @@
 +
 +// ALTCertificate (AltSign) is used through the runtime so the stored
 +// bytes are exactly what AltStore itself would store: p12Data is the
-+// unencrypted PKCS#12 AltStore keeps in the keychain.
-+static id SSCertificateFromP12(NSData *data, NSString *password) {
++// unencrypted PKCS#12 AltStore keeps in the keychain. The interface
++// below only declares the selectors for the compiler; the runtime
++// class is AltSign's ALTCertificate, looked up by name.
++@interface AppNextALTCertificate : NSObject
++@property (nonatomic, copy) NSString *name;
++@property (nonatomic, copy) NSString *serialNumber;
++- (instancetype)initWithP12Data:(NSData *)p12Data password:(NSString *)password;
++- (NSData *)p12Data;
++- (NSData *)encryptedP12DataWithPassword:(NSString *)password;
++@end
++
++static AppNextALTCertificate *SSCertificateFromP12(NSData *data, NSString *password) {
 +    Class cls = NSClassFromString(@"ALTCertificate");
 +    if (!cls || !data.length) return nil;
-+    id cert = [[cls alloc] initWithP12Data:data password:password];
++    AppNextALTCertificate *cert = [[cls alloc] initWithP12Data:data password:password];
 +    return cert;
 +}
 +
-+static NSString *SSCertificateSerial(id cert) {
++static NSString *SSCertificateSerial(AppNextALTCertificate *cert) {
 +    NSString *serial = [cert serialNumber];
 +    return [serial isKindOfClass:NSString.class] ? serial : nil;
 +}
@@ -258,7 +268,7 @@
 +            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
 +                NSString *password = weakAlert.textFields.firstObject.text ?: @"";
 +                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-+                    id cert = SSCertificateFromP12(p12Data, password);
++                    AppNextALTCertificate *cert = SSCertificateFromP12(p12Data, password);
 +                    if (!cert) {
 +                        [SSCertPromptedKeys removeObject:promptKey];
 +                        SSPresentCertAlert(@"証明書を取り込めませんでした",
@@ -408,12 +418,12 @@
 +        [p12Candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
 +            return [b[@"mtime"] compare:a[@"mtime"]];
 +        }];
-+        id importedCert = nil;
++        AppNextALTCertificate *importedCert = nil;
 +        NSString *importedSource = nil;
 +        NSDictionary *lockedCandidate = nil;
 +        for (NSDictionary *candidate in p12Candidates) {
 +            for (NSString *password in uniquePasswords) {
-+                id cert = SSCertificateFromP12(candidate[@"data"], password);
++                AppNextALTCertificate *cert = SSCertificateFromP12(candidate[@"data"], password);
 +                if (cert) {
 +                    importedCert = cert;
 +                    importedSource = candidate[@"name"];
@@ -425,7 +435,7 @@
 +        }
 +
 +        NSData *currentData = SSKeychainRead(@"signingCertificate");
-+        id currentCert = currentData ? SSCertificateFromP12(currentData, nil) : nil;
++        AppNextALTCertificate *currentCert = currentData ? SSCertificateFromP12(currentData, nil) : nil;
 +        NSString *currentSerial = SSCertificateSerial(currentCert);
 +
 +        if (importedCert) {
@@ -498,7 +508,7 @@
 +        // Export the current certificate next to the import folder so
 +        // export also works without the document picker.
 +        NSData *exportSource = SSKeychainRead(@"signingCertificate");
-+        id exportCert = exportSource ? SSCertificateFromP12(exportSource, nil) : nil;
++        AppNextALTCertificate *exportCert = exportSource ? SSCertificateFromP12(exportSource, nil) : nil;
 +        NSString *exportSerial = SSCertificateSerial(exportCert);
 +        if (exportCert && exportSerial.length &&
 +            ![exportSerial isEqualToString:state[@"exportSerial"]]) {
