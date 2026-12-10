@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Verify a packaged AppNext IPA. Exits non-zero on any failure so the
+workflow never publishes a broken artifact."""
+import argparse
+import hashlib
+import os
+import plistlib
+import struct
+import sys
+import zipfile
+
+CHECKS = []
+
+
+def check(label, ok, detail=''):
+    CHECKS.append((label, bool(ok), detail))
+    print(f"{'PASS' if ok else 'FAIL'}  {label}  {detail}", flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--ipa', required=True)
+    ap.add_argument('--version', required=True)
+    args = ap.parse_args()
+    z = zipfile.ZipFile(args.ipa)
+    names = z.namelist()
+    app = 'Payload/LiveContainer.app/'
+
+    def plist(rel):
+        return plistlib.loads(z.read(app + rel))
+
+    def exists(rel):
+        return app + rel in names
+
+    def blob(rel):
+        return z.read(app + rel)
+
+    info = plist('Info.plist')
+    check('host display name AppNext',
+          info.get('CFBundleDisplayName') == 'AppNext')
+    check('host version', info.get('CFBundleShortVersionString')
+          == args.version, str(info.get('CFBundleShortVersionString')))
+    check('host bundle ID unchanged',
+          info.get('CFBundleIdentifier') == 'com.kdt.livecontainer')
+    check('ALTAppGroups is AltStore group',
+          info.get('ALTAppGroups') == ['group.com.rileytestut.AltStore'])
+    schemes = [s for t in info.get('CFBundleURLTypes', [])
+               for s in t.get('CFBundleURLSchemes', [])]
+    check('existing scheme kept', 'livecontainer' in schemes, str(schemes))
+    check('altstore schemes present',
+          'altstore' in schemes and 'altstore-classic' in schemes)
+
+    ja = plist('ja.lproj/Localizable.strings')
+    en = plist('en.lproj/Localizable.strings')
+    check('host ja keys >= en keys - 5', len(ja) >= len(en) - 5,
+          f'ja={len(ja)} en={len(en)}')
+    brand = [k for k, v in ja.items()
+             if isinstance(v, str) and ('LiveContainer' in v
+                                         or 'SideStore' in v)]
+    check('host ja brand residue zero', not brand, str(brand[:3]))
+
+    for rel in ('Frameworks/SideStoreApp.framework/Info.plist',
+                'Frameworks/SideStoreSupport.framework/Info.plist',
+                'Frameworks/LiveContainerSwiftUI.framework/Info.plist',
+                'Frameworks/StikDebugApp.framework/Info.plist',
+                'PlugIns/LiveWidgetExtension.appex/Info.plist'):
+        check(f'bundled {rel.split("/")[1]}', exists(rel))
+
+    store = plist('Frameworks/SideStoreApp.framework/Info.plist')
+    check('store display name AppNext',
+          store.get('CFBundleDisplayName') == 'AppNext')
+    check('store bundle ID unchanged',
+          store.get('CFBundleIdentifier') == 'com.rileytestut.AltStore')
+    check('store is AltStore 2.3.x',
+          str(store.get('CFBundleShortVersionString', '')).startswith('2.3'),
+          str(store.get('CFBundleShortVersionString')))
+    for rel in ('Frameworks/SideStoreApp.framework/ja.lproj/'
+                'Localizable.strings',
+                'Frameworks/SideStoreApp.framework/ja.lproj/Main.strings',
+                'Frameworks/SideStoreApp.framework/Frameworks/'
+                'AltStoreCore.framework/ja.lproj/Localizable.strings'):
+        check(f'store ja asset {os.path.basename(os.path.dirname(rel))}',
+              exists(rel))
+    ja_store = blob('Frameworks/SideStoreApp.framework/ja.lproj/'
+                    'Localizable.strings').decode('utf-8', 'replace')
+    check('store ja has Japanese', 'マイアプリ' in ja_store
+          or '見つける' in ja_store or 'ニュース' in ja_store)
+    # Store colors/UI stock: teal Primary (1,128,132) still in Assets.car.
+    car = blob('Frameworks/SideStoreApp.framework/Assets.car')
+    teal = struct.pack('<4d', 1 / 255, 128 / 255, 132 / 255, 1.0)
+    check('store colors left stock (teal present)', teal in car)
+
+    support = blob('Frameworks/SideStoreSupport.framework/SideStoreSupport')
+    for needle in (b'group.com.rileytestut.AltStore', b'devicePairingFile',
+                   b'prefersRemoteAltServer', b'AppGroup/%@',
+                   b'raw.githubusercontent.com/d51youkun/AppNext',
+                   b'AppNextSourceRedirectProtocol'):
+        check(f'hook trace {needle.decode()}', needle in support)
+    check('no store color hook', b'hook_colorNamed' not in support)
+
+    lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
+                 'LiveContainerSwiftUI')
+    check('AppNext2/3 container names',
+          b'AppNext2' in lcsui and b'AppNext3' in lcsui)
+
+    # Executable bits + CodeResources hash integrity for host/store.
+    for rel in ('LiveContainer',
+                'Frameworks/SideStoreApp.framework/AltStore',
+                'Frameworks/StikDebugApp.framework/StikDebug'):
+        zi = z.getinfo(app + rel)
+        mode = (zi.external_attr >> 16) & 0o777
+        check(f'executable bit {rel}', bool(mode & 0o111), oct(mode))
+
+    def cr_ok(root_rel, label):
+        cr = plist(root_rel + '_CodeSignature/CodeResources')
+        bad = []
+        for rel, entry in cr.get('files2', {}).items():
+            full = app + root_rel + rel
+            if full not in names:
+                if isinstance(entry, dict) and entry.get('optional'):
+                    continue
+                bad.append(rel + ' (missing)')
+                continue
+            digest = hashlib.sha256(z.read(full)).digest()
+            if entry.get('hash2') != digest:
+                bad.append(rel)
+        check(f'CodeResources integrity {label}', not bad, str(bad[:3]))
+
+    cr_ok('', 'host')
+    cr_ok('Frameworks/SideStoreApp.framework/', 'store')
+
+    size = os.path.getsize(args.ipa)
+    check('IPA size sane (>30MB)', size > 30_000_000, str(size))
+
+    failed = [c for c in CHECKS if not c[1]]
+    print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

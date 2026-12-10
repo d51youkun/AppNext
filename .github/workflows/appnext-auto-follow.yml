@@ -1,0 +1,208 @@
+name: AppNext Auto-Follow Upstream
+
+# Watches upstream LiveContainer (LiveContainer/LiveContainer main).
+# When it moves, rebuilds AppNext from the new upstream source with
+# the AppNext modifications (appnext/transform.py + patches), bundles
+# the builtin AltStore + StikDebug (appnext/package.py), verifies the
+# IPA (appnext/verify.py), publishes a formal Release and updates
+# source/apps.json so in-store updates work. If transform assertions
+# or verification fail, nothing is published and the run fails.
+#
+# Versioning: latest appnext-<semver> release tag, patch + 1.
+# Processed upstream commit: .github/appnext-upstream-state.json.
+
+on:
+  schedule:
+    # Daily 12:17 JST (03:17 UTC); daytime JST avoids the night-time
+    # xcode-27 runner queue congestion.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if upstream has not moved
+        type: boolean
+        default: false
+      publish:
+        description: Publish the Release and update the source
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appnext-auto-follow
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          upstream_sha=$(gh api repos/LiveContainer/LiveContainer/commits/main --jq .sha)
+          state_sha=$(python3 -c "import json;print(json.load(open('.github/appnext-upstream-state.json'))['upstream_sha'])" 2>/dev/null || echo none)
+          echo "upstream main: $upstream_sha"
+          echo "processed:     $state_sha"
+          if [ "$upstream_sha" != "$state_sha" ] || [ "$FORCE" = "true" ]; then
+            should_build=true
+          else
+            should_build=false
+            echo "Upstream unchanged; nothing to do."
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[].tag_name | select(test("^appnext-[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("appnext-")] | sort_by(split(".") | map(tonumber)) | last // "1.2.0"')
+          version=$(python3 -c "
+          import sys
+          major, minor, patch = map(int, '$latest'.split('.'))
+          print(f'{major}.{minor}.{patch + 1}')")
+          echo "latest AppNext: $latest -> next: $version"
+          {
+            echo "should_build=$should_build"
+            echo "upstream_sha=$upstream_sha"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      UPSTREAM_SHA: ${{ needs.check.outputs.upstream_sha }}
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
+    steps:
+      - name: Checkout AppNext (pipeline assets)
+        uses: actions/checkout@v4
+
+      - name: Clone upstream LiveContainer at the detected commit
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/LiveContainer/LiveContainer.git upstream
+          git -C upstream checkout "$UPSTREAM_SHA"
+          git -C upstream submodule update --init --recursive
+
+      - name: Apply AppNext transform (asserted; fails on upstream drift)
+        run: |
+          python3 appnext/transform.py \
+            --tree upstream \
+            --assets appnext/assets \
+            --patch appnext/patches/appnext-lc.patch \
+            --version "$VERSION"
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.2'
+
+      - name: Archive host
+        working-directory: upstream
+        run: |
+          set -o pipefail
+          xcodebuild archive -archivePath ../archive \
+            -scheme LiveContainer -project LiveContainer.xcodeproj \
+            -sdk iphoneos -arch arm64 -configuration Release | xcpretty
+
+      - name: Fetch builtin store, debugger and packaging tools
+        run: |
+          set -euo pipefail
+          brew install ldid
+          curl -fsSL -o dylibify https://github.com/LiveContainer/dylibify/releases/download/1.0/dylibify
+          chmod +x dylibify
+          # Official AltStore Classic (2.3.x) and StikDebug, pinned.
+          curl -fsSL -o AltStore.ipa https://github.com/altstoreio/AltStore/releases/download/v2.3/AltStore_Classic_Notarized_2_3.ipa
+          curl -fsSL -o StikDebug.ipa https://github.com/StikDebug/StikDebug/releases/download/3.2.2/StikDebug-3.2.2.ipa
+          mkdir -p altstore-extract stikdebug-extract
+          unzip -q AltStore.ipa -d altstore-extract
+          unzip -q StikDebug.ipa -d stikdebug-extract
+          ls altstore-extract/Payload stikdebug-extract/Payload
+
+      - name: Package AppNext IPA
+        run: |
+          set -euo pipefail
+          ALT_APP=$(echo altstore-extract/Payload/*.app)
+          STIK_APP=$(echo stikdebug-extract/Payload/*.app)
+          python3 appnext/package.py \
+            --host-app archive.xcarchive/Products/Applications/LiveContainer.app \
+            --altstore-app "$ALT_APP" \
+            --stikdebug-app "$STIK_APP" \
+            --dylibify ./dylibify \
+            --ldid ldid \
+            --assets appnext/assets \
+            --lcappinfo upstream/.github/sidelc/LCAppInfo.plist \
+            --widget-ent upstream/.github/sidelc/LiveWidgetExtension_adhoc.xml \
+            --version "$VERSION" \
+            --work "$RUNNER_TEMP/appnext-package" \
+            --out AppNext.ipa
+          ls -la AppNext.ipa
+          shasum -a 256 AppNext.ipa
+
+      - name: Verify IPA
+        run: python3 appnext/verify.py --ipa AppNext.ipa --version "$VERSION"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AppNext-${{ env.VERSION }}.ipa
+          path: AppNext.ipa
+
+      - name: Publish Release and update source
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          size=$(stat -f%z AppNext.ipa)
+          short=$(echo "$UPSTREAM_SHA" | cut -c1-7)
+          cat > release_notes.md <<EOF
+          AppNext $VERSION
+
+          上流 LiveContainer ($short) に追随した自動ビルドです。
+
+          - ホスト：上流最新ソースのフルビルド＋AppNext改造（日本語化、表示名・アイコン AppNext、複数コンテナ AppNext2/3、ホスト側アクセントは青）
+          - 内蔵ストア：AltStore 同梱（色とUIは元のまま、ログインは AltStore 方式、日本語化、既定ソースは AppNext ソースのみ）
+          - 「見つける」タブのレイアウト例外（スクリーンショット寸法が取れない場合の NaN インセット）への是正フック入り
+          - StikDebug 同梱（JIT はこちら経由）
+          - バンドルID・アプリグループID・既存URLスキームは不変
+
+          実機確認は未実施です。リフレッシュで Apple 認証の HTTP 503 が出る場合は、時間をおいて再試行してください（一過性の Apple 側エラーであることが多く、anisette サーバー自体は正常応答を確認済みです）。
+          EOF
+          if gh release view "appnext-$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release appnext-$VERSION already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "appnext-$VERSION" AppNext.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "AppNext $VERSION" \
+            --notes-file release_notes.md
+          python3 appnext/update_source.py \
+            --source source/apps.json \
+            --version "$VERSION" \
+            --size "$size" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/appnext-$VERSION/AppNext.ipa" \
+            --upstream "$short"
+          python3 - <<PYEOF
+          import json, datetime
+          state = {
+              "upstream_repo": "LiveContainer/LiveContainer",
+              "upstream_branch": "main",
+              "upstream_sha": "$UPSTREAM_SHA",
+              "appnext_version": "$VERSION",
+              "processed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          json.dump(state, open(".github/appnext-upstream-state.json", "w"), indent=2)
+          PYEOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source/apps.json .github/appnext-upstream-state.json
+          git commit -m "AppNext $VERSION: source + upstream state ($short)"
+          git push

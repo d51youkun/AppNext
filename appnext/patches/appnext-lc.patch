@@ -1,0 +1,607 @@
+diff --git a/.github/apps.json b/.github/apps.json
+index 6fe9fb4..b228d9c 100644
+--- a/.github/apps.json
++++ b/.github/apps.json
+@@ -12,7 +12,7 @@
+       "beta": false,
+       "name": "LiveContainer",
+       "bundleIdentifier": "com.kdt.livecontainer",
+-      "developerName": "LiveContainer Team",
++      "developerName": "AppNext Team",
+       "subtitle": "Run iOS apps without actually installing them!",
+       "version": "3.6.1",
+       "versionDate": "2025-08-19",
+diff --git a/.github/apps_nightly.json b/.github/apps_nightly.json
+index 3dac8ac..4c96791 100644
+--- a/.github/apps_nightly.json
++++ b/.github/apps_nightly.json
+@@ -12,7 +12,7 @@
+       "beta": false,
+       "name": "LiveContainer (nightly)",
+       "bundleIdentifier": "com.kdt.livecontainer",
+-      "developerName": "LiveContainer Team",
++      "developerName": "AppNext Team",
+       "subtitle": "Run iOS apps without actually installing them!",
+       "version": "3.4.50",
+       "versionDate": "2025-04-26",
+diff --git a/.github/apps_ss_lc.json b/.github/apps_ss_lc.json
+index 94a4ce5..00008db 100644
+--- a/.github/apps_ss_lc.json
++++ b/.github/apps_ss_lc.json
+@@ -12,7 +12,7 @@
+       "beta": false,
+       "name": "LiveContainer + SideStore",
+       "bundleIdentifier": "com.kdt.livecontainer",
+-      "developerName": "LiveContainer Team",
++      "developerName": "AppNext Team",
+       "subtitle": "Run iOS apps without actually installing them!",
+       "version": "3.6.1",
+       "versionDate": "2025-08-19",
+diff --git a/LiveContainerSwiftUI/Models/LCAppInfo.m b/LiveContainerSwiftUI/Models/LCAppInfo.m
+index 48fc96d..575a13d 100644
+--- a/LiveContainerSwiftUI/Models/LCAppInfo.m
++++ b/LiveContainerSwiftUI/Models/LCAppInfo.m
+@@ -260,25 +260,25 @@
+         @"IgnoreManifestScope": @YES,
+         @"IsRemovable": @YES,
+         @"Label": self.displayName,
+-        @"PayloadDescription": [NSString stringWithFormat:@"Web Clip for launching %@ (%@) in LiveContainer", self.displayName, self.bundlePath.lastPathComponent],
++        @"PayloadDescription": [NSString stringWithFormat:@"AppNextで%@（%@）を起動するWebクリップ", self.displayName, self.bundlePath.lastPathComponent],
+         @"PayloadDisplayName": self.displayName,
+         @"PayloadIdentifier": self.bundleIdentifier,
+         @"PayloadType": @"com.apple.webClip.managed",
+         @"PayloadUUID": NSUUID.UUID.UUIDString,
+         @"PayloadVersion": @(1),
+         @"Precomposed": @NO,
+-        @"toPayloadOrganization": @"LiveContainer",
++        @"toPayloadOrganization": @"AppNext",
+         @"URL": appClipUrl
+     };
+     return @{
+         @"ConsentText": @{
+-            @"default": [NSString stringWithFormat:@"This profile installs a web clip which opens %@ (%@) in LiveContainer", self.displayName, self.bundlePath.lastPathComponent]
++            @"default": [NSString stringWithFormat:@"このプロファイルは、AppNextで%@（%@）を開くWebクリップをインストールします", self.displayName, self.bundlePath.lastPathComponent]
+         },
+         @"PayloadContent": @[payload],
+         @"PayloadDescription": payload[@"PayloadDescription"],
+         @"PayloadDisplayName": self.displayName,
+         @"PayloadIdentifier": self.bundleIdentifier,
+-        @"PayloadOrganization": @"LiveContainer",
++        @"PayloadOrganization": @"AppNext",
+         @"PayloadRemovalDisallowed": @(NO),
+         @"PayloadType": @"Configuration",
+         @"PayloadUUID": @"345097fb-d4f7-4a34-ab90-2e3f1ad62eed",
+diff --git a/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift b/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
+index f6e7418..1623249 100644
+--- a/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
++++ b/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
+@@ -158,13 +158,13 @@ extension LCUtils {
+     public static func getStoreName() -> String {
+         switch LCUtils.store() {
+         case .AltStore:
+-            return "AltStore"
++            return "AppNext"
+         case .SideStore:
+-            return "SideStore"
++            return "AppNext"
+         case .ADP:
+             return "ADP"
+         default:
+-            return "Unknown Store"
++            return "不明なストア"
+         }
+     }
+     
+@@ -318,12 +318,12 @@ extension LCUtils {
+                     }
+                 }
+                 guard let appToLaunch else {
+-                    onServerMessage?("StosDebug is not installed in LiveContainer.")
++                    onServerMessage?("StosDebugがAppNextにインストールされていません。")
+                     return false
+                 }
+                 
+                 if !appToLaunch.uiIsShared {
+-                    onServerMessage?("StosDebug is installed in LiveContainer, but is not a shared app. Convert it to a shared app to continue.")
++                    onServerMessage?("StosDebugはAppNextにインストールされていますが、共有アプリではありません。続行するには共有アプリに変換してください。")
+                     return false
+                 }
+                 // check if stosdebug is already running
+@@ -337,7 +337,7 @@ extension LCUtils {
+                     }
+                 }
+                 guard let freeScheme else {
+-                    onServerMessage?("No free LiveContainer is available. Please either: \n(1)close one, \n(2)install a new one, \n(3)choose another method to enable JIT.")
++                    onServerMessage?("空きのあるAppNextがありません。次のいずれかを行ってください：\n(1)どれか1つを閉じる、\n(2)新しいものをインストールする、\n(3)JITを有効にする別の方法を選ぶ。")
+                     return false
+                 }
+                 
+@@ -345,7 +345,7 @@ extension LCUtils {
+                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
+                 LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
+                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
+-                onServerMessage?("JIT acquisition will continue in another LiveContainer.")
++                onServerMessage?("JITの取得は別のAppNextで続行されます。")
+                 
+                 await UIApplication.shared.open(launchURL)
+             } else {
+@@ -379,12 +379,12 @@ extension LCUtils {
+                     }
+                 }
+                 guard let appToLaunch else {
+-                    onServerMessage?("StikDebug is not installed in LiveContainer.")
++                    onServerMessage?("StikDebugがAppNextにインストールされていません。")
+                     return false
+                 }
+                 
+                 if !appToLaunch.uiIsShared {
+-                    onServerMessage?("StikDebug is installed in LiveContainer, but is not a shared app. Convert it to a shared app to continue.")
++                    onServerMessage?("StikDebugはAppNextにインストールされていますが、共有アプリではありません。続行するには共有アプリに変換してください。")
+                     return false
+                 }
+                 // check if stikdebug is already running
+@@ -398,7 +398,7 @@ extension LCUtils {
+                     }
+                 }
+                 guard let freeScheme else {
+-                    onServerMessage?("No free LiveContainer is available. Please either: \n(1)close one, \n(2)install a new one, \n(3)choose another method to enable JIT.")
++                    onServerMessage?("空きのあるAppNextがありません。次のいずれかを行ってください：\n(1)どれか1つを閉じる、\n(2)新しいものをインストールする、\n(3)JITを有効にする別の方法を選ぶ。")
+                     return false
+                 }
+                 
+@@ -406,7 +406,7 @@ extension LCUtils {
+                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
+                 LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
+                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
+-                onServerMessage?("JIT acquisition will continue in another LiveContainer.")
++                onServerMessage?("JITの取得は別のAppNextで続行されます。")
+                 
+             } else {
+                 launchURL = URL(string: launchURLStr)!
+@@ -414,7 +414,7 @@ extension LCUtils {
+             }
+             await UIApplication.shared.open(launchURL)
+         } else if jitEnabler == .SideStore {
+-            onServerMessage?("JIT acquisition will continue in SideStore.")
++            onServerMessage?("JITの取得はAppNextストアで続行されます。")
+             let launchURL = URL(string: "sidestore://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)")!
+             await UIApplication.shared.open(launchURL)
+         }
+diff --git a/LiveContainerSwiftUI/Views/Settings/LCMultiLCManagementView.swift b/LiveContainerSwiftUI/Views/Settings/LCMultiLCManagementView.swift
+index ef7cd69..626e6f1 100644
+--- a/LiveContainerSwiftUI/Views/Settings/LCMultiLCManagementView.swift
++++ b/LiveContainerSwiftUI/Views/Settings/LCMultiLCManagementView.swift
+@@ -21,9 +21,9 @@ private struct LaunchPriorityLC: Identifiable, Hashable {
+ }
+ 
+ private let knownLiveContainers = [
+-    LaunchPriorityLC(scheme: "livecontainer", displayName: "LiveContainer"),
+-    LaunchPriorityLC(scheme: "livecontainer2", displayName: "LiveContainer2"),
+-    LaunchPriorityLC(scheme: "livecontainer3", displayName: "LiveContainer3")
++    LaunchPriorityLC(scheme: "livecontainer", displayName: "AppNext"),
++    LaunchPriorityLC(scheme: "livecontainer2", displayName: "AppNext2"),
++    LaunchPriorityLC(scheme: "livecontainer3", displayName: "AppNext3")
+ ]
+ 
+ struct InstallAnotherLCButton : View {
+@@ -82,8 +82,8 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
+     var body: some View {
+         Form {
+             Section {
+-                InstallAnotherLCButton(lcName: "LiveContainer2", delegate: self)
+-                InstallAnotherLCButton(lcName: "LiveContainer3", delegate: self)
++                InstallAnotherLCButton(lcName: "AppNext2", delegate: self)
++                InstallAnotherLCButton(lcName: "AppNext3", delegate: self)
+             } header: {
+                 Text("lc.settings.multiLCInstall".loc)
+             }
+diff --git a/SideStoreSupport/SideStoreHooks.m b/SideStoreSupport/SideStoreHooks.m
+index 8541a3a..b68b884 100644
+--- a/SideStoreSupport/SideStoreHooks.m
++++ b/SideStoreSupport/SideStoreHooks.m
+@@ -9,6 +9,8 @@
+ #include "XPCServer.h"
+ #import <sys/sysctl.h>
+ #import <sys/utsname.h>
++#import <Security/Security.h>
++#import <math.h>
+ @import UserNotifications;
+ @import UIKit;
+ 
+@@ -76,11 +77,18 @@ static id SSSceneObserver;
+ }
+ 
+ - (NSString*)hook_altstoreAppGroup {
+-    return LCSharedUtils.appGroupID;
++    // AppNext 1.1.0 (from StickContainer 12.0.1 patch 0018): match
++    // hook_baseAltStoreAppGroupID. The builtin store is AltStore, so
++    // present its real app group as an AltServer install would. The
++    // matching container is emulated by the NSFileManager hook below.
++    return @"group.com.rileytestut.AltStore";
+ }
+ 
+ + (NSString*)hook_baseAltStoreAppGroupID {
+-    return @"group.com.SideStore.SideStore";
++    // AppNext 1.1.0 (patch 0018): upstream returns the SideStore
++    // group here, which sends AltStore's app-group migration to a
++    // container that does not exist for it (EINVAL on first launch).
++    return @"group.com.rileytestut.AltStore";
+ }
+ 
+ + (NSBundle*)hook_activeBundle {
+@@ -96,11 +104,110 @@ static id SSSceneObserver;
+ 
+ @end
+ 
++// AppNext 1.1.0: rebrand display strings at the localization layer so
++// code-embedded keys (whose English source text mentions the upstream
++// store/container names) also read as AppNext. URLs are left untouched.
++static NSString *SSRebrandDisplayString(NSString *text) {
++    if (![text isKindOfClass:NSString.class] || text.length == 0) return text;
++    if (![text containsString:@"AltStore"] && ![text containsString:@"SideStore"] &&
++        ![text containsString:@"LiveContainer"]) {
++        return text;
++    }
++    static NSRegularExpression *urlRegex = nil;
++    static dispatch_once_t onceToken;
++    dispatch_once(&onceToken, ^{
++        urlRegex = [NSRegularExpression regularExpressionWithPattern:@"https?://[^\\s)\\]]+" options:0 error:nil];
++    });
++    NSMutableString *result = [NSMutableString stringWithCapacity:text.length];
++    NSUInteger pos = 0;
++    for (NSTextCheckingResult *match in [urlRegex matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
++        NSString *chunk = [text substringWithRange:NSMakeRange(pos, match.range.location - pos)];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNext"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNext"];
++        [result appendString:chunk];
++        [result appendString:[text substringWithRange:match.range]];
++        pos = match.range.location + match.range.length;
++    }
++    NSString *tail = [text substringFromIndex:pos];
++    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNext"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNext"];
++    [result appendString:tail];
++    return result;
++}
++
++@implementation NSBundle(SideStoreHooksRebrand)
++
++- (NSString *)hook_localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)tableName {
++    NSString *result = [self hook_localizedStringForKey:key value:value table:tableName];
++    return SSRebrandDisplayString(result);
++}
++
++@end
++
++// AppNext: Discover-tab layout crash fix. AltStore's app-card
++// screenshot carousel (AppCardCollectionViewCell) centers its group
++// with a contentInsets computed from the screenshots' aspect
++// ratios; when a source entry has no usable screenshot size the
++// width becomes NaN, the inset becomes NaN, and iOS 27's
++// compositional layout throws "group cannot fit even a single
++// item". Sanitize non-finite insets at the setter so the layout
++// degrades to left-aligned instead of throwing. This is not
++// induced by our hooks (it reproduces from the data alone); the
++// store's colors/UI are otherwise left stock.
++static NSDirectionalEdgeInsets SSSanitizedContentInsets(NSDirectionalEdgeInsets insets) {
++    if (!isfinite(insets.top)) insets.top = 0;
++    if (!isfinite(insets.leading)) insets.leading = 0;
++    if (!isfinite(insets.bottom)) insets.bottom = 0;
++    if (!isfinite(insets.trailing)) insets.trailing = 0;
++    return insets;
++}
++
++@implementation NSCollectionLayoutGroup(SideStoreHooksLayout)
++
++- (void)hook_setContentInsets:(NSDirectionalEdgeInsets)insets {
++    [self hook_setContentInsets:SSSanitizedContentInsets(insets)];
++}
++
++@end
++
++@implementation NSCollectionLayoutSection(SideStoreHooksLayout)
++
++- (void)hook_setContentInsets:(NSDirectionalEdgeInsets)insets {
++    [self hook_setContentInsets:SSSanitizedContentInsets(insets)];
++}
++
++@end
++
++@implementation NSFileManager(SideStoreHooks)
++
++- (nullable NSURL *)hook_containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
++    if ([groupIdentifier isEqualToString:@"group.io.altstore.AltStore"] || [groupIdentifier isEqualToString:@"group.com.rileytestut.AltStore"]) {
++        // Emulate the app group container an AltServer install would
++        // have: a dedicated directory inside the store's data area,
++        // distinct from Library/Application Support. Without this,
++        // AltStore's first-launch migration targets its own legacy
++        // Apps directory and fails with EINVAL ("Unable to Launch").
++        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"AppGroup/%@", groupIdentifier]];
++        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
++        return [NSURL fileURLWithPath:dir isDirectory:YES];
++    }
++    if ([groupIdentifier isEqualToString:[NSClassFromString(@"LCSharedUtils") appGroupID]] && NSUserDefaults.lcAppGroupPath.length > 0) {
++        return [NSURL fileURLWithPath:NSUserDefaults.lcAppGroupPath isDirectory:YES];
++    }
++    return [self hook_containerURLForSecurityApplicationGroupIdentifier:groupIdentifier];
++}
++
++@end
++
+ NSURL* SideStoreSource_hook_altStoreSourceURL(id self, SEL cmd) {
+     static NSURL* sourceURL = nil;
+     static dispatch_once_t onceToken;
+     dispatch_once(&onceToken, ^{
+-        sourceURL = [NSURL URLWithString:@"https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps_ss_lc.json"];
++        sourceURL = [NSURL URLWithString:@"https://raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json"];
+     });
+     return sourceURL;
+ }
+@@ -153,7 +263,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+     uname(&systemInfo);
+     
+     bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+-    NSString* allVersionString = [NSString stringWithFormat:isPhone ? @"LC %@, SS %@\niOS %@ (%s), %s" : @"LC %@, SS %@, iOS %@ (%s), %s", LCVersion, SSVersion, osVersion, iosBuild, systemInfo.machine];
++    NSString* allVersionString = [NSString stringWithFormat:isPhone ? @"AppNext %@, Store %@\niOS %@ (%s), %s" : @"AppNext %@, Store %@, iOS %@ (%s), %s", LCVersion, SSVersion, osVersion, iosBuild, systemInfo.machine];
+ 
+     UILabel* versionLabel = [UILabel new];
+     versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+@@ -196,13 +306,254 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+ }
+ 
+ 
++// AppNext 1.1.0: the two functions below come from StickContainer
++// 12.0.1 (patch 0018), restored there from the old line. Together with
++// the app-group spoofing above they are what made the builtin
++// store work on-device: the pairing file is seeded into the
++// keychain item AltStore's Remote AltServer reads, and the
++// Remote AltServer (pairing file + LocalDevVPN) is preferred
++// so installs and refreshes never look for a Wi-Fi AltServer.
++static void SSSeedPairingFileSync(void) {
++    // Find the newest valid pairing file in the host's pairing folder
++    // (kept in sync with the StikDebug guest by LCPairingFileSync).
++    // Guest home is <container>/Documents/SideStore; host Documents is its parent.
++    NSString *hostDocs = NSHomeDirectory().stringByDeletingLastPathComponent;
++    NSData *bestData = nil;
++    NSDate *bestDate = nil;
++    // Current folder name, plus the pre-7.4.1 name for migration.
++    for (NSString *dirName in @[@"ペアリングファイル", @"AltContainerPairing"]) {
++        NSString *dir = [hostDocs stringByAppendingPathComponent:dirName];
++        NSArray<NSString *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
++        for (NSString *name in files) {
++            if (![name.pathExtension.lowercaseString isEqualToString:@"plist"]) continue;
++            NSString *path = [dir stringByAppendingPathComponent:name];
++            NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
++            NSDate *mtime = attrs[NSFileModificationDate] ?: [NSDate distantPast];
++            if (bestDate && [mtime compare:bestDate] != NSOrderedDescending) continue;
++            NSData *data = [NSData dataWithContentsOfFile:path];
++            if (!data) continue;
++            // Mirror AltStore's own import validation: a plist carrying a
++            // lockdown UDID or an RP-pairing private_key.
++            NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
++            if (![plist isKindOfClass:NSDictionary.class]) continue;
++            if (!plist[@"UDID"] && !plist[@"private_key"]) continue;
++            bestData = data;
++            bestDate = mtime;
++        }
++    }
++    // AltContainerPlus: a pairing file the user explicitly imported
++    // (e.g. created by LL Pair and uploaded in AltContainer's Settings)
++    // is pinned by name in the shared defaults. A pinned file wins over
++    // the date-based choice above and is applied to the keychain even
++    // when the keychain item looks newer, so the store's Remote
++    // AltServer pairing is exactly the file the user picked. The pin is
++    // cleared once the keychain holds the pinned content.
++    NSUserDefaults *sharedDefaults = nil;
++    BOOL hasPin = NO;
++    {
++        NSString *suiteName = [NSClassFromString(@"LCSharedUtils") appGroupID];
++        if (suiteName) {
++            sharedDefaults = [[NSUserDefaults alloc] initWithSuiteName:suiteName];
++        }
++        NSString *pinnedName = [sharedDefaults stringForKey:@"ACPPairingFilePinnedName"];
++        if (pinnedName.length) {
++            for (NSString *dirName in @[@"ペアリングファイル", @"AltContainerPairing"]) {
++                NSString *path = [[hostDocs stringByAppendingPathComponent:dirName] stringByAppendingPathComponent:pinnedName];
++                NSData *data = [NSData dataWithContentsOfFile:path];
++                if (!data) continue;
++                NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
++                if (![plist isKindOfClass:NSDictionary.class]) continue;
++                if (!plist[@"UDID"] && !plist[@"private_key"]) continue;
++                bestData = data;
++                bestDate = [NSDate date];
++                hasPin = YES;
++                break;
++            }
++            if (!hasPin) {
++                // The pinned file is gone or invalid; drop the stale pin.
++                [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
++            }
++        }
++    }
++    if (!bestData) return;
++
++    // Replace the stored pairing file only when the synced one is
++    // newer, so a pairing created by the store itself is never
++    // clobbered by an older StikDebug file (and vice versa).
++    NSDictionary *query = @{
++        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
++        (__bridge id)kSecAttrService: @"com.rileytestut.AltStore.Local",
++        (__bridge id)kSecAttrAccount: @"devicePairingFile",
++        (__bridge id)kSecReturnData: @YES,
++        (__bridge id)kSecReturnAttributes: @YES,
++        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
++    };
++    CFTypeRef result = NULL;
++    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) == errSecSuccess && result) {
++        NSDictionary *item = (__bridge NSDictionary *)result;
++        NSData *existing = item[(__bridge id)kSecValueData];
++        NSDate *modified = item[(__bridge id)kSecAttrModificationDate];
++        if ([existing isEqualToData:bestData]) {
++            if (hasPin) {
++                [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
++            }
++            CFRelease(result);
++            return;
++        }
++        // A pinned (explicitly uploaded) file bypasses the date check.
++        // So does an existing item that is not a valid pairing plist
++        // at all (no UDID / private_key): it can never satisfy the
++        // store's setup check, so keeping it just because it is newer
++        // would block seeding forever (7.10.0).
++        BOOL existingValid = NO;
++        if ([existing isKindOfClass:NSData.class]) {
++            NSDictionary *existingPlist = [NSPropertyListSerialization propertyListWithData:existing options:0 format:nil error:nil];
++            existingValid = [existingPlist isKindOfClass:NSDictionary.class] && (existingPlist[@"UDID"] || existingPlist[@"private_key"]);
++        }
++        if (!hasPin && existingValid && modified && [bestDate compare:modified] != NSOrderedDescending) {
++            CFRelease(result);
++            return;
++        }
++        NSDictionary *search = @{
++            (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
++            (__bridge id)kSecAttrService: @"com.rileytestut.AltStore.Local",
++            (__bridge id)kSecAttrAccount: @"devicePairingFile",
++        };
++        NSDictionary *update = @{ (__bridge id)kSecValueData: bestData };
++        SecItemUpdate((__bridge CFDictionaryRef)search, (__bridge CFDictionaryRef)update);
++        if (hasPin) {
++            [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
++        }
++        CFRelease(result);
++        return;
++    }
++    if (result) CFRelease(result);
++    NSDictionary *add = @{
++        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
++        (__bridge id)kSecAttrService: @"com.rileytestut.AltStore.Local",
++        (__bridge id)kSecAttrAccount: @"devicePairingFile",
++        (__bridge id)kSecValueData: bestData,
++        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock,
++    };
++    SecItemAdd((__bridge CFDictionaryRef)add, NULL);
++    if (hasPin) {
++        [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
++    }
++}
++
++
++// AltContainerPlus: the on-device connection (Remote AltServer:
++// pairing file + LocalDevVPN) is what lets the builtin store install
++// and refresh apps — including AltContainer itself — without a
++// computer. AltStore ships with it turned off, so enable it the first
++// time the store launches, before the user has made an explicit
++// choice either way (an explicit off in the store's settings is
++// respected afterwards).
++static void SSEnsureRemoteAltServerPreferred(void) {
++    NSString *suiteName = nil;
++    id appGroups = [NSBundle.mainBundle objectForInfoDictionaryKey:@"ALTAppGroups"];
++    if ([appGroups isKindOfClass:NSArray.class]) {
++        for (id group in (NSArray *)appGroups) {
++            if ([group isKindOfClass:NSString.class] && [group containsString:@"group.com.rileytestut.AltStore"]) {
++                suiteName = group;
++                break;
++            }
++        }
++    }
++    if (!suiteName) {
++        suiteName = @"group.com.rileytestut.AltStore";
++    }
++    NSUserDefaults *shared = [[NSUserDefaults alloc] initWithSuiteName:suiteName];
++    if ([shared objectForKey:@"prefersRemoteAltServer"] == nil) {
++        [shared setBool:YES forKey:@"prefersRemoteAltServer"];
++    }
++}
++
++// AppNext 1.1.0: the builtin store's default source must be the
++// AppNext source only. AltStore 2.3.3 bakes its official source URL
++// (cdn.altstore.io/.../sources.json) into a Swift static with no ObjC
++// accessor to hook, so redirect that one request (and the upstream
++// LiveContainer source URL, if ever requested) to the AppNext source.
++// The stored source entry keeps its identifier; its content (name,
++// news, apps) becomes the AppNext source's, so no upstream-branded
++// news appears. Other requests are untouched.
++static NSString *const SSAppNextSourceURLString =
++    @"https://raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json";
++static NSString *const SSAppNextRedirectHandledKey = @"AppNextSourceRedirectHandled";
++
++@interface AppNextSourceRedirectProtocol : NSURLProtocol
++@property (nonatomic, strong) NSURLSessionDataTask *task;
++@end
++
++@implementation AppNextSourceRedirectProtocol
++
+++ (BOOL)canInitWithRequest:(NSURLRequest *)request {
++    if ([NSURLProtocol propertyForKey:SSAppNextRedirectHandledKey inRequest:request]) {
++        return NO;
++    }
++    NSURL *url = request.URL;
++    if (!url) return NO;
++    if ([url.host isEqualToString:@"cdn.altstore.io"] &&
++        [url.path isEqualToString:@"/file/altstore/altstore/sources.json"]) {
++        return YES;
++    }
++    if ([url.host isEqualToString:@"github.com"] &&
++        [url.path hasSuffix:@"/apps_ss_lc.json"]) {
++        return YES;
++    }
++    return NO;
++}
++
+++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
++    return request;
++}
++
++- (void)startLoading {
++    NSMutableURLRequest *redirected = [self.request mutableCopy];
++    redirected.URL = [NSURL URLWithString:SSAppNextSourceURLString];
++    [NSURLProtocol setProperty:@YES forKey:SSAppNextRedirectHandledKey inRequest:redirected];
++    __weak typeof(self) weakSelf = self;
++    self.task = [NSURLSession.sharedSession dataTaskWithRequest:redirected
++        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
++            typeof(self) strongSelf = weakSelf;
++            if (!strongSelf) return;
++            id<NSURLProtocolClient> client = strongSelf.client;
++            if (error) {
++                [client URLProtocol:strongSelf didFailWithError:error];
++                return;
++            }
++            [client URLProtocol:strongSelf didReceiveResponse:response
++             cacheStoragePolicy:NSURLCacheStorageNotAllowed];
++            if (data.length) {
++                [client URLProtocol:strongSelf didLoadData:data];
++            }
++            [client URLProtocolDidFinishLoading:strongSelf];
++        }];
++    [self.task resume];
++}
++
++- (void)stopLoading {
++    [self.task cancel];
++    self.task = nil;
++}
++
++@end
++
+ void installSideStoreHooks(void) {
+ 
++    SSSeedPairingFileSync();
++    SSEnsureRemoteAltServerPreferred();
++    [NSURLProtocol registerClass:AppNextSourceRedirectProtocol.class];
++
+     swizzleClassMethod(NSBundle.class, @selector(appbundleIdentifier), @selector(hook_appbundleIdentifier));
+     swizzleClassMethod(NSBundle.class, @selector(storeAppBundleIdentifier), @selector(hook_storeAppBundleIdentifier));
+     swizzle(NSBundle.class, @selector(altstoreAppGroup), @selector(hook_altstoreAppGroup));
+     swizzleClassMethod(NSBundle.class, @selector(activeBundle), @selector(hook_activeBundle));
+     swizzleClassMethod(NSBundle.class, @selector(baseAltStoreAppGroupID), @selector(hook_baseAltStoreAppGroupID));
++    swizzle(NSFileManager.class, @selector(containerURLForSecurityApplicationGroupIdentifier:), @selector(hook_containerURLForSecurityApplicationGroupIdentifier:));
++    swizzle(NSBundle.class, @selector(localizedStringForKey:value:table:), @selector(hook_localizedStringForKey:value:table:));
++    swizzle(NSCollectionLayoutGroup.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
++    swizzle(NSCollectionLayoutSection.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
+     
+     // replace altStoreSourceURL
+     Method altStoreSourceURLMethod = class_getClassMethod(PrivClass(Source), @selector(altStoreSourceURL));
