@@ -11,6 +11,11 @@ Modifications:
     AppNext source only (redirect hook), display-string rebrand
     hook, Discover-tab compositional-layout NaN-inset sanitize hook.
     The store's colors/UI are intentionally left stock.
+  - appnext/patches/appnext-cert.patch: certificate import/export
+    for the builtin AltStore via the Documents 証明書 folder
+    (.zip package / .p12 / .mobileprovision, password .txt), writing
+    AltStore's keychain signing-certificate slots directly; export
+    mirrors to 証明書/Exported/. No document picker involved.
   - Localizable.xcstrings: brand rebrand of every localized value
     (URLs protected) + Japanese fill for keys upstream has not
     translated yet.
@@ -120,19 +125,28 @@ def replace_in_file(path, pairs, label):
     open(path, 'w', encoding='utf-8').write(text)
 
 
-def step_patch(tree, patch_path):
+def step_patch(tree, patch_path, cert_patch_path):
     log('applying appnext-lc.patch')
     r = subprocess.run(['git', '-C', tree, 'apply', '--whitespace=nowarn',
                         os.path.abspath(patch_path)],
                        capture_output=True, text=True)
     if r.returncode != 0:
         fail(f'git apply failed (upstream drift?):\n{r.stderr}')
+    log('applying appnext-cert.patch')
+    r = subprocess.run(['git', '-C', tree, 'apply', '--whitespace=nowarn',
+                        os.path.abspath(cert_patch_path)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        fail(f'cert patch git apply failed (upstream drift?):\n{r.stderr}')
     hooks = open(os.path.join(tree, 'SideStoreSupport',
                               'SideStoreHooks.m'), encoding='utf-8').read()
     for needle in ('group.com.rileytestut.AltStore',
                    'devicePairingFile', 'prefersRemoteAltServer',
                    'AppNextSourceRedirectProtocol',
                    'SSSanitizedContentInsets',
+                   'SSInstallCertificateImport',
+                   'SSCertificateImportScan',
+                   'signingCertificate',
                    'raw.githubusercontent.com/d51youkun/AppNext'):
         if needle not in hooks:
             fail(f'SideStoreHooks.m missing {needle!r} after patch')
@@ -323,9 +337,10 @@ def main():
     ap.add_argument('--tree', required=True, help='upstream source tree')
     ap.add_argument('--assets', required=True, help='appnext/assets dir')
     ap.add_argument('--patch', required=True)
+    ap.add_argument('--cert-patch', required=True)
     ap.add_argument('--version', required=True)
     args = ap.parse_args()
-    step_patch(args.tree, args.patch)
+    step_patch(args.tree, args.patch, args.cert_patch)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
     step_host_plist_and_settings(args.tree)
