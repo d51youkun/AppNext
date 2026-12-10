@@ -191,13 +191,19 @@ def step_infoplist_strings(tree):
         p = os.path.join(res, name, 'InfoPlist.strings')
         if not os.path.exists(p):
             continue
-        text = open(p, encoding='utf-8').read()
+        raw = open(p, 'rb').read()
+        encoding = 'utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8'
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            text = raw.decode('utf-16')
+            encoding = 'utf-16'
         new = re.sub(r'("CFBundle(?:Display)?Name"\s*=\s*")[^"]*(")',
                      rf'\g<1>{NEW_NAME}\g<2>', text)
         if new == text and NEW_NAME not in text:
             fail(f'{p}: no CFBundleName entry to rewrite')
         if new != text:
-            open(p, 'w', encoding='utf-8').write(new)
+            open(p, 'wb').write(new.encode(encoding))
             count += 1
     if count < 20:
         fail(f'InfoPlist.strings rewritten in only {count} locales')
