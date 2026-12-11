@@ -296,6 +296,16 @@ def main():
     check('pairing export trace',
           'ペアリングファイルを取り出す'.encode('utf-8') in lcsui
           or 'ペアリングファイルを取り出す'.encode('utf-16-le') in lcsui)
+    # Revocation must never happen: the revoke toggle/log strings
+    # are gone from the host binary entirely.
+    check('no certificate revoke UI/log trace',
+          '最も古い証明書を失効'.encode('utf-8') not in lcsui
+          and '最も古い証明書を失効'.encode('utf-16-le') not in lcsui)
+    # Certificate body completion from the portal after creation
+    # (addCertificate response may lack certContent).
+    check('certificate body completion trace',
+          'ポータルから取得して補完'.encode('utf-8') in lcsui
+          or 'ポータルから取得して補完'.encode('utf-16-le') in lcsui)
     check('cert-limit import guidance trace',
           '既存の証明書をインポートしてください'.encode('utf-8') in lcsui
           or '既存の証明書をインポートしてください'.encode('utf-16-le') in lcsui)
