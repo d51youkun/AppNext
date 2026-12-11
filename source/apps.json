@@ -12,14 +12,22 @@
       "developerName": "AppNext Team",
       "subtitle": "iOSアプリを実際にインストールせずに実行できます",
       "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。LiveContainer を土台に内蔵ストアとして AltStore を同梱し、日本語化・青テーマ・新しいアイコンを適用、JITデバッガ（StikDebug）も同梱しています。\n\nバンドルIDなどの AppID は公式のまま変更していません。",
-      "version": "1.2.4",
-      "versionDate": "2026-12-11T09:51:02Z",
-      "versionDescription": "AppNext 1.2.4：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
-      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.4/AppNext.ipa",
+      "version": "1.2.5",
+      "versionDate": "2026-12-11T10:12:48Z",
+      "versionDescription": "AppNext 1.2.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
+      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.5/AppNext.ipa",
       "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
       "tintColor": "#007AFF",
-      "size": 66638479,
+      "size": 68458790,
       "versions": [
+        {
+          "version": "1.2.5",
+          "date": "2026-12-11T10:12:48Z",
+          "localizedDescription": "AppNext 1.2.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
+          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.5/AppNext.ipa",
+          "size": 68458790,
+          "buildVersion": "1.2.5"
+        },
         {
           "version": "1.2.4",
           "date": "2026-12-11T09:51:02Z",
@@ -77,19 +85,19 @@
       "subtitle": "AppNext 内蔵ストア",
       "localizedDescription": "AppNext に内蔵されたストアです。アップデートは AppNext 本体側で行います。",
       "version": "2.3.1",
-      "versionDate": "2026-12-11T09:51:02Z",
-      "versionDescription": "AppNext 1.2.4：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
-      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.4/AppNext.ipa",
+      "versionDate": "2026-12-11T10:12:48Z",
+      "versionDescription": "AppNext 1.2.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
+      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.5/AppNext.ipa",
       "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
       "tintColor": "#007AFF",
-      "size": 66638479,
+      "size": 68458790,
       "versions": [
         {
           "version": "2.3.1",
-          "date": "2026-12-11T09:51:02Z",
-          "localizedDescription": "AppNext 1.2.4：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
-          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.4/AppNext.ipa",
-          "size": 66638479,
+          "date": "2026-12-11T10:12:48Z",
+          "localizedDescription": "AppNext 1.2.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
+          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.5/AppNext.ipa",
+          "size": 68458790,
           "buildVersion": "2.3.1"
         }
       ]
@@ -161,6 +169,17 @@
     "com.imxieyi.andarium"
   ],
   "news": [
+    {
+      "title": "AppNext 1.2.5",
+      "identifier": "appnext-1.2.5",
+      "caption": "AppNext 1.2.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AltStore（色とUIは元のまま、ログインは AltStore 方式）、日本語化・表示名とアイコンは AppNext、既定ソースは AppNext ソースのみ、StikDebug 同梱。",
+      "date": "2026-12-11T10:12:48Z",
+      "tintColor": "#007AFF",
+      "imageURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "appID": "com.kdt.livecontainer",
+      "url": "https://github.com/d51youkun/AppNext/releases/tag/appnext-1.2.5",
+      "notify": true
+    },
     {
       "title": "AppNext 1.2.4",
       "identifier": "appnext-1.2.4",
