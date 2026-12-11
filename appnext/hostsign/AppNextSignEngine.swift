@@ -261,7 +261,7 @@ final class AppNextSignEngine: ObservableObject {
 
     private var lastLoginFailureAt: Date?
 
-    func loginAndExtractCertificate(password: String, revokeOldestIfNeeded: Bool) async {
+    func loginAndExtractCertificate(password: String) async {
         guard !busy else { return }
         // One attempt per explicit tap; ignore taps that land within
         // a few seconds of a failure so they cannot spin in a loop.
@@ -273,7 +273,7 @@ final class AppNextSignEngine: ObservableObject {
         defer { busy = false }
         do {
             try await login(password: password)
-            try await ensureCertificate(revokeOldestIfNeeded: revokeOldestIfNeeded)
+            try await ensureCertificate()
             lastLoginFailureAt = nil
             log("証明書の取り出しが完了しました")
         } catch {
@@ -351,7 +351,7 @@ final class AppNextSignEngine: ObservableObject {
         twoFactorContinuation = nil
     }
 
-    private func ensureCertificate(revokeOldestIfNeeded: Bool) async throws {
+    private func ensureCertificate() async throws {
         guard let team, let session else {
             throw AppNextSignError.message("先にApple IDでサインインしてください")
         }
@@ -380,37 +380,56 @@ final class AppNextSignEngine: ObservableObject {
         }
         do {
             let created = try await addCertificate(team: team, session: session)
-            try storeCertificate(created)
+            let completed = try await completeCertificateData(created, team: team, session: session)
+            try storeCertificate(completed)
         } catch {
             let description = (error as NSError).localizedDescription
             let tooMany = description.localizedCaseInsensitiveContains("maximum number of certificates")
                 || description.localizedCaseInsensitiveContains("too many")
                 || description.contains("上限")
-            if tooMany && !revokeOldestIfNeeded {
+            if tooMany {
+                // Never revoke: the user keeps existing certificates.
+                // The way out is importing an existing certificate.
                 throw AppNextSignError.message(
-                    "証明書の上限に達しているため新しく作成できません。既存の証明書をインポートしてください（下の「証明書をインポート」から .p12 をそのまま取り込めます。失効はしません）。または、最も古い証明書を失効するトグルをオンにして再試行してください。")
+                    "証明書の上限に達しているため新しく作成できません。既存の証明書をインポートしてください（下の「証明書をインポート」から .p12 をそのまま取り込めます。失効はしません）。")
             }
-            guard revokeOldestIfNeeded, tooMany else { throw error }
-            log("証明書の上限のため、最も古い証明書を失効して再試行します")
+            throw error
+        }
+    }
+
+    // The addCertificate response (certRequest) may not include the
+    // certificate body (certContent), leaving x509.data nil; making a
+    // PKCS12 from that fails with "Certificate PEM data is missing".
+    // Fetch the certificate list from the portal and fill the body in
+    // by matching the serial number, keeping the private key that was
+    // generated locally for the CSR.
+    private func completeCertificateData(_ created: ALTCertificate,
+                                         team: ALTTeam,
+                                         session: ALTAppleAPISession) async throws -> ALTCertificate {
+        if let data = created.data, !data.isEmpty {
+            return created
+        }
+        log("作成応答に証明書本体が無いため、ポータルから取得して補完します")
+        func normalized(_ serial: String) -> String {
+            let trimmed = serial.uppercased().drop(while: { $0 == "0" })
+            return trimmed.isEmpty ? "0" : String(trimmed)
+        }
+        let target = normalized(created.serialNumber)
+        for attempt in 1...5 {
             let portalCerts = try await fetchCertificates(team: team, session: session)
-            guard let oldest = portalCerts.sorted(by: { $0.creationDate < $1.creationDate }).first else {
-                throw error
+            if let match = portalCerts.first(where: {
+                normalized($0.serialNumber) == target && !($0.data?.isEmpty ?? true)
+            }) {
+                log("証明書本体を補完しました: \(match.serialNumber)")
+                return ALTCertificate(x509: match, privateKey: created.privateKey)
             }
-            let revoked: Bool = try await withCheckedThrowingContinuation { continuation in
-                ALTAppleAPI.shared.revoke(oldest, for: team, session: session) { success, error in
-                    if success {
-                        continuation.resume(returning: true)
-                    } else {
-                        continuation.resume(throwing: error ?? AppNextSignError.message("証明書の失効に失敗しました"))
-                    }
-                }
-            }
-            if revoked {
-                log("失効しました: \(oldest.serialNumber)")
-                let created = try await addCertificate(team: team, session: session)
-                try storeCertificate(created)
+            if attempt < 5 {
+                log("ポータルに証明書本体がまだ無いため、少し待って再取得します（\(attempt)/5）")
+                try await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
+        throw AppNextSignError.message(
+            "証明書は作成されましたが、本体をポータルから取得できませんでした（シリアル: \(created.serialNumber)）。少し待ってからもう一度ログインしてください。")
     }
 
     private func fetchCertificates(team: ALTTeam, session: ALTAppleAPISession) async throws -> [ALTX509Certificate] {
@@ -439,6 +458,10 @@ final class AppNextSignEngine: ObservableObject {
     }
 
     private func storeCertificate(_ cert: ALTCertificate) throws {
+        guard let body = cert.data, !body.isEmpty else {
+            throw AppNextSignError.message(
+                "証明書本体が無いため保存できません（シリアル: \(cert.serialNumber)）。")
+        }
         certificate = cert
         let p12 = try cert.encryptedP12Data(password: "")
         keychainWrite("certificateP12", p12)
