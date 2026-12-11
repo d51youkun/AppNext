@@ -129,6 +129,7 @@ struct AppNextSignView: View {
                 ForEach(Array(engine.logLines.suffix(40).enumerated()), id: \.offset) { _, line in
                     Text(line)
                         .font(.system(.footnote, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
                 Text("ログ")
@@ -136,6 +137,10 @@ struct AppNextSignView: View {
                 Text("詳細ログは Documents/AppNextSign/log.txt に保存されます。")
             }
         }
+        // The host settings container can render this Form slightly
+        // wider than the screen, clipping the left edge of rows and
+        // section headers/footers; inset it a little to compensate.
+        .padding(.horizontal, 12)
         .navigationTitle("署名・インストール")
         .fileImporter(
             isPresented: $showIPAImporter,
