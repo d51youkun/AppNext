@@ -267,6 +267,12 @@ def main():
     check('hostsign login UI trace',
           '証明書を取り出す'.encode('utf-8') in lcsui
           or '証明書を取り出す'.encode('utf-16-le') in lcsui)
+    # Anisette key casing: the server returns X-MMe-Client-Info
+    # (capital MMe); the wrong-case lookup X-Mme-Client-Info must
+    # not come back (AltSign itself only uses the correct case).
+    check('anisette client-info key casing',
+          b'X-MMe-Client-Info' in lcsui
+          and b'X-Mme-Client-Info' not in lcsui)
 
     # Executable bits + CodeResources hash integrity for host/store.
     for rel in ('LiveContainer',
