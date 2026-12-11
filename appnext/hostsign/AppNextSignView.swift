@@ -5,11 +5,11 @@
 //
 //  Layout note: this screen used to be a SwiftUI Form. Inside the
 //  host settings NavigationView on iPad the Form rendered slightly
-//  wider than its container (long unbreakable rows such as
-//  certificate serials and monospaced log lines stretch the list),
-//  clipping the left edge of rows, headers and footers. Padding did
-//  not fix it. A ScrollView + VStack of cards is constrained to the
-//  container width and every text wraps, so nothing can overflow.
+//  wider than its container, clipping the left edge of rows,
+//  headers and footers. The ScrollView + card layout below must keep
+//  padding INSIDE the maxWidth frame: frame(maxWidth: .infinity)
+//  expands to the full ScrollView width, and padding applied after
+//  it adds on top, overflowing both edges and cutting off text.
 //
 
 import SwiftUI
@@ -18,7 +18,6 @@ import UniformTypeIdentifiers
 struct AppNextSignView: View {
     @StateObject private var engine = AppNextSignEngine.shared
     @State private var password = ""
-    @State private var revokeOldest = false
     @State private var showIPAImporter = false
     @State private var showCertImporter = false
     @State private var showPairingImporter = false
@@ -39,9 +38,9 @@ struct AppNextSignView: View {
                 refreshSection
                 logSection
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("AppNextストア（署名・インストール）")
         .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
@@ -153,13 +152,9 @@ struct AppNextSignView: View {
                 .disableAutocorrection(true)
             SecureField("パスワード", text: $password)
                 .textContentType(.password)
-            Toggle("証明書の上限時は最も古い証明書を失効する", isOn: $revokeOldest)
             Button {
                 Task {
-                    await engine.loginAndExtractCertificate(
-                        password: password,
-                        revokeOldestIfNeeded: revokeOldest
-                    )
+                    await engine.loginAndExtractCertificate(password: password)
                 }
             } label: {
                 Text("Apple IDでログインして証明書を取り出す")
@@ -336,8 +331,8 @@ struct AppNextSignView: View {
             VStack(alignment: .leading, spacing: 12) {
                 content()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemGroupedBackground))
             .cornerRadius(10)
             Text(footer)
