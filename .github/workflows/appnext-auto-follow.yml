@@ -95,6 +95,24 @@ jobs:
           # local packages); clone it into the tree for transform.
           git clone --depth 1 --branch develop --recurse-submodules --shallow-submodules https://github.com/SideStore/minimuxer upstream/Dependencies/minimuxer
           git -C upstream/Dependencies/minimuxer rev-parse HEAD
+          # AltSign locally too: its OpenSSL target name conflicts with
+          # RemotePairingKit's OpenSSL target in the same package graph.
+          git clone --depth 1 --branch develop --recurse-submodules --shallow-submodules https://github.com/SideStore/AltSign upstream/Dependencies/AltSign
+          git -C upstream/Dependencies/AltSign rev-parse HEAD
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path('upstream/Dependencies/AltSign/Package.swift')
+          s = p.read_text()
+          s = s.replace('name: "OpenSSL",\n            targets: ["OpenSSL"]',
+                        'name: "AltSignOpenSSL",\n            targets: ["AltSignOpenSSL"]')
+          s = s.replace('name: "OpenSSL",\n            url:',
+                        'name: "AltSignOpenSSL",\n            url:')
+          s = s.replace('dependencies: ["NativeBridge", "OpenSSL"]',
+                        'dependencies: ["NativeBridge", "AltSignOpenSSL"]')
+          assert 'AltSignOpenSSL' in s and '"OpenSSL"' not in s.replace('OpenSSL.xcframework', ''), s
+          p.write_text(s)
+          print('AltSign OpenSSL target renamed to AltSignOpenSSL')
+          PYEOF
 
       - name: Apply AppNext transform (asserted; fails on upstream drift)
         run: |
