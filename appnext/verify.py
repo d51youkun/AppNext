@@ -283,6 +283,12 @@ def main():
           or '証明書をインポート'.encode('utf-16-le') in lcsui)
     check('certificate import keychain trace',
           b'importedCertP12' in lcsui)
+    check('install progress bar trace',
+          'インストール完了'.encode('utf-8') in lcsui
+          or 'インストール完了'.encode('utf-16-le') in lcsui)
+    check('rebuilt store UI trace',
+          '新規インストール'.encode('utf-8') in lcsui
+          or '新規インストール'.encode('utf-16-le') in lcsui)
     check('cert-limit import guidance trace',
           '既存の証明書をインポートしてください'.encode('utf-8') in lcsui
           or '既存の証明書をインポートしてください'.encode('utf-16-le') in lcsui)
