@@ -281,8 +281,9 @@ def main():
     check('certificate import UI trace',
           '証明書をインポート'.encode('utf-8') in lcsui
           or '証明書をインポート'.encode('utf-16-le') in lcsui)
-    check('certificate import keychain trace',
-          b'importedCertP12' in lcsui)
+    check('certificate import log trace',
+          '証明書を取り込みました'.encode('utf-8') in lcsui
+          or '証明書を取り込みました'.encode('utf-16-le') in lcsui)
     check('install progress bar trace',
           'インストール完了'.encode('utf-8') in lcsui
           or 'インストール完了'.encode('utf-16-le') in lcsui)
