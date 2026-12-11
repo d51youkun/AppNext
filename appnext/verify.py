@@ -289,6 +289,12 @@ def main():
     check('rebuilt store UI trace',
           '新規インストール'.encode('utf-8') in lcsui
           or '新規インストール'.encode('utf-16-le') in lcsui)
+    check('jitless one-tap placement trace',
+          'JITレスに1タップで配置'.encode('utf-8') in lcsui
+          or 'JITレスに1タップで配置'.encode('utf-16-le') in lcsui)
+    check('pairing export trace',
+          'ペアリングファイルを取り出す'.encode('utf-8') in lcsui
+          or 'ペアリングファイルを取り出す'.encode('utf-16-le') in lcsui)
     check('cert-limit import guidance trace',
           '既存の証明書をインポートしてください'.encode('utf-8') in lcsui
           or '既存の証明書をインポートしてください'.encode('utf-16-le') in lcsui)
