@@ -202,6 +202,14 @@ def step_host(app, version, assets):
     info = load_plist(p)
     if info.get('CFBundleIdentifier') != 'com.kdt.livecontainer':
         fail(f"host bundle ID drifted: {info.get('CFBundleIdentifier')}")
+    # CFBundleExecutable must name a real file in the bundle; external
+    # signers (isideload/AltSign) resolve the executable through it.
+    # (Regression: a blanket LiveContainer->AppNext rebrand once
+    # rewrote this key while the file stayed named LiveContainer.)
+    exe_name = info.get('CFBundleExecutable')
+    if not exe_name or not os.path.isfile(os.path.join(app, exe_name)):
+        fail(f'host CFBundleExecutable {exe_name!r} does not match a '
+             f'real file in {app}')
     info['CFBundleDisplayName'] = NEW_NAME
     info['CFBundleName'] = NEW_NAME
     info['CFBundleShortVersionString'] = version
