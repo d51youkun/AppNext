@@ -367,10 +367,25 @@ def step_infoplist_strings(tree):
 
 def step_host_plist_and_settings(tree):
     p = os.path.join(tree, 'LiveContainer', 'Info.plist')
+    # Rebrand ONLY the display-name keys. A blanket replace of
+    # <string>LiveContainer</string> also rewrites CFBundleExecutable,
+    # which then points at a non-existent "AppNext" file (the real
+    # executable stays named LiveContainer) and breaks external
+    # signers (isideload/AltSign resolve the executable via
+    # CFBundleExecutable). The executable name is not user-visible,
+    # so it keeps the upstream name.
     replace_in_file(p, [
-        ('<string>LiveContainer</string>', f'<string>{NEW_NAME}</string>',
-         None),
+        ('<key>CFBundleDisplayName</key>\n\t<string>LiveContainer</string>',
+         f'<key>CFBundleDisplayName</key>\n\t<string>{NEW_NAME}</string>', 1),
+        ('<key>CFBundleName</key>\n\t<string>LiveContainer</string>',
+         f'<key>CFBundleName</key>\n\t<string>{NEW_NAME}</string>', 1),
     ], 'host Info.plist')
+    text = open(p, encoding='utf-8').read()
+    if ('<key>CFBundleExecutable</key>\n\t<string>LiveContainer</string>'
+            not in text):
+        fail('host Info.plist: CFBundleExecutable is not the upstream '
+             'executable name LiveContainer; refusing to ship an IPA '
+             'whose CFBundleExecutable does not match the real file')
     root = os.path.join(tree, 'Resources', 'Settings.bundle', 'Root.plist')
     if os.path.exists(root):
         text = open(root, encoding='utf-8').read()
