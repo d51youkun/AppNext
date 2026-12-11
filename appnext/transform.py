@@ -165,11 +165,12 @@ def step_patch(tree, patch_path, cert_patch_path):
 # rejected) and minimuxer depends on local packages (revision
 # requirements are rejected), so both track their develop branch.
 HOSTSIGN_PACKAGES = [
-    # (package name, repo URL, revision, product name)
-    ('AltSign', 'https://github.com/SideStore/AltSign',
-     '35b68f1aafaa038fd012b11d5acb71e6394c9c25', 'AltSign-Static'),
-    ('minimuxer', 'https://github.com/SideStore/minimuxer',
-     'f7799c48a95a09ec4c94a8df58b0a55e0d8bb2bb', 'Minimuxer'),
+    # (package name, repo URL or local relative path, product name)
+    # minimuxer must be a local package: it depends on local packages
+    # (Common/DeviceGateway), which remote requirements reject. The
+    # workflow clones it into Dependencies/minimuxer before transform.
+    ('AltSign', 'https://github.com/SideStore/AltSign', 'AltSign-Static'),
+    ('minimuxer', 'Dependencies/minimuxer', 'Minimuxer'),
 ]
 
 
@@ -219,24 +220,33 @@ def step_hostsign(tree, hostsign_dir):
     ref_entries = ''
     product_entries = ''
     product_refs = ''
-    for i, (name, url, revision, product) in enumerate(HOSTSIGN_PACKAGES):
+    for i, (name, url, product) in enumerate(HOSTSIGN_PACKAGES):
         ref_id = f'AA{i:02d}' + '0' * 19 + '1'
         prod_id = f'AA{i:02d}' + '0' * 19 + '2'
         if name in pbx:
             fail(f'pbxproj already mentions {name}; upstream drift?')
-        ref_entries += (
-            f'\t\t{ref_id} /* XCRemoteSwiftPackageReference "{name}" */ = {{\n'
-            f'\t\t\tisa = XCRemoteSwiftPackageReference;\n'
-            f'\t\t\trepositoryURL = "{url}";\n'
-            f'\t\t\trequirement = {{\n'
-            f'\t\t\t\tbranch = develop;\n'
-            f'\t\t\t\tkind = branch;\n'
-            f'\t\t\t}};\n'
-            f'\t\t}};\n')
+        if url.startswith('http'):
+            ref_entries += (
+                f'\t\t{ref_id} /* XCRemoteSwiftPackageReference "{name}" */ = {{\n'
+                f'\t\t\tisa = XCRemoteSwiftPackageReference;\n'
+                f'\t\t\trepositoryURL = "{url}";\n'
+                f'\t\t\trequirement = {{\n'
+                f'\t\t\t\tbranch = develop;\n'
+                f'\t\t\t\tkind = branch;\n'
+                f'\t\t\t}};\n'
+                f'\t\t}};\n')
+            ref_comment = f'XCRemoteSwiftPackageReference "{name}"'
+        else:
+            ref_entries += (
+                f'\t\t{ref_id} /* XCLocalSwiftPackageReference "{url}" */ = {{\n'
+                f'\t\t\tisa = XCLocalSwiftPackageReference;\n'
+                f'\t\t\trelativePath = {url};\n'
+                f'\t\t}};\n')
+            ref_comment = f'XCLocalSwiftPackageReference "{url}"'
         product_entries += (
             f'\t\t{prod_id} /* {product} */ = {{\n'
             f'\t\t\tisa = XCSwiftPackageProductDependency;\n'
-            f'\t\t\tpackage = {ref_id} /* XCRemoteSwiftPackageReference "{name}" */;\n'
+            f'\t\t\tpackage = {ref_id} /* {ref_comment} */;\n'
             f'\t\t\tproductName = {product};\n'
             f'\t\t}};\n')
         product_refs += f'\t\t\t\t{prod_id} /* {product} */,\n'
@@ -251,12 +261,18 @@ def step_hostsign(tree, hostsign_dir):
     pbx = insert_once(pbx, '/* End XCSwiftPackageProductDependency section */',
                       product_entries, 'product dependencies')
     # Project-level packageReferences list.
+    def _ref_comment(name, url):
+        if url.startswith('http'):
+            return f'XCRemoteSwiftPackageReference "{name}"'
+        return f'XCLocalSwiftPackageReference "{url}"'
+
     pbx = insert_once(
         pbx,
         '\t\t\t\t17FCB2D02F1B26B90070E560 /* XCRemoteSwiftPackageReference "swift-asn1" */,\n\t\t\t);',
         ''.join(
-            f"\t\t\t\tAA{i:02d}" + '0' * 19 + f'1 /* XCRemoteSwiftPackageReference "{name}" */,\n'
-            for i, (name, _u, _r, _p) in enumerate(HOSTSIGN_PACKAGES)),
+            f"\t\t\t\tAA{i:02d}" + '0' * 19
+            + f'1 /* {_ref_comment(name, url)} */,\n'
+            for i, (name, url, _p) in enumerate(HOSTSIGN_PACKAGES)),
         'project packageReferences')
     # LiveContainerSwiftUI target product dependencies.
     pbx = insert_once(
@@ -264,7 +280,7 @@ def step_hostsign(tree, hostsign_dir):
         '\t\t\t\t17FCB2D12F1B26B90070E560 /* SwiftASN1 */,\n\t\t\t);',
         product_refs, 'target packageProductDependencies')
     open(pbx_path, 'w', encoding='utf-8').write(pbx)
-    log('  hostsign: AltSign + minimuxer SwiftPM deps (develop branch)')
+    log('  hostsign: AltSign (remote) + minimuxer (local) SwiftPM deps')
 
 
 def step_xcstrings(tree):
