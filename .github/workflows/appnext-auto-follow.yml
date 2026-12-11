@@ -103,25 +103,16 @@ jobs:
           import pathlib, re
           p = pathlib.Path('upstream/Dependencies/AltSign/Package.swift')
           s = p.read_text()
-          # Drop AltSign's own OpenSSL product/binary target and use
-          # RemotePairingKit's OpenSSL (already in the graph via
-          # minimuxer) so only one OpenSSL.framework is produced.
-          s = s.replace("""        .library(
-              name: "OpenSSL",
-              targets: ["OpenSSL"]
-          )
-  """, "")
-          s = re.sub(r"        \.binaryTarget\(\n            name: \"OpenSSL\",.*?\n        \),\n", "", s, flags=re.S)
-          anchor = "    ],\n\n\n    targets: ["
+          product = '        .library(\n            name: "OpenSSL",\n            targets: ["OpenSSL"]\n        )\n'
+          assert product in s
+          s = s.replace(product, '')
+          s = re.sub(r'        \.binaryTarget\(\n            name: "OpenSSL",.*?\n        \),\n', '', s, flags=re.S)
+          anchor = '    ],\n\n\n    targets: ['
           assert anchor in s
-          s = s.replace(anchor, """    ],
-      dependencies: [
-          .package(url: "https://github.com/mahee96/RemotePairingKit.git", branch: "main")
-      ],
-      targets: [""")
-          s = s.replace('dependencies: ["NativeBridge", "OpenSSL"]',
-                        'dependencies: ["NativeBridge", .product(name: "OpenSSL", package: "RemotePairingKit")]')
-          assert 'RemotePairingKit' in s and 'krzyzanowskim' not in s, s[:2000]
+          deps = '    ],\n    dependencies: [\n        .package(url: "https://github.com/mahee96/RemotePairingKit.git", branch: "main")\n    ],\n    targets: ['
+          s = s.replace(anchor, deps)
+          s = s.replace('dependencies: ["NativeBridge", "OpenSSL"]', 'dependencies: ["NativeBridge", .product(name: "OpenSSL", package: "RemotePairingKit")]')
+          assert 'RemotePairingKit' in s and 'krzyzanowskim' not in s
           p.write_text(s)
           print('AltSign now uses RemotePairingKit OpenSSL')
           PYEOF
