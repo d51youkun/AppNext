@@ -66,6 +66,35 @@ def main():
           info.get('UIFileSharingEnabled') is True and
           info.get('LSSupportsOpeningDocumentsInPlace') is True)
 
+    # Every bundle's CFBundleExecutable must name a real file in the
+    # IPA (host, appex and frameworks). External signers resolve the
+    # executable through this key; a rebrand that rewrites it without
+    # renaming the file breaks signing (isideload os error 2).
+    name_set = set(names)
+    exe_mismatch = []
+    exe_bundles = 0
+    for rel in names:
+        if not rel.endswith('/Info.plist'):
+            continue
+        if not any(seg in rel for seg in ('.app/', '.appex/',
+                                          '.framework/')):
+            continue
+        try:
+            binfo = plistlib.loads(z.read(rel))
+        except Exception:
+            continue
+        exe_name = binfo.get('CFBundleExecutable')
+        if not exe_name:
+            continue
+        exe_bundles += 1
+        exe_path = rel.rsplit('/', 1)[0] + '/' + exe_name
+        if exe_path not in name_set:
+            exe_mismatch.append(f'{rel}: CFBundleExecutable='
+                                f'{exe_name!r} not in IPA')
+    check('CFBundleExecutable matches real file (all bundles)',
+          exe_bundles > 0 and not exe_mismatch,
+          f'{exe_bundles} bundles; ' + '; '.join(exe_mismatch[:3]))
+
     ja = plist('ja.lproj/Localizable.strings')
     en = plist('en.lproj/Localizable.strings')
     check('host ja keys >= en keys - 5', len(ja) >= len(en) - 5,
