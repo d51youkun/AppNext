@@ -21,6 +21,8 @@ struct AppNextSignView: View {
     @State private var revokeOldest = false
     @State private var showIPAImporter = false
     @State private var showCertImporter = false
+    @State private var showPairingImporter = false
+    @State private var shareItem: AppNextShareItem?
 
     var body: some View {
         ScrollView {
@@ -83,6 +85,30 @@ struct AppNextSignView: View {
                     } label: {
                         Text("取り込み済み証明書を再確認")
                     }
+                    wrappingText(engine.jitlessDescription)
+                    Button {
+                        engine.placeCurrentCertificateForJITLess()
+                    } label: {
+                        Text("JITレスに1タップで配置")
+                    }
+                    .disabled(engine.busy)
+                }
+
+                section(title: "ペアリングファイル",
+                        footer: "配置したペアリングファイルは本体と内蔵ストアの両方で使われます。ファイルアプリのAppNext「ペアリングファイル」フォルダに直接入れても認識します（PCのファイル共有からも置けます）。取り出しは今使われているペアリングファイルを共有シートで書き出します。") {
+                    wrappingText(engine.pairingDescription)
+                    Button {
+                        showPairingImporter = true
+                    } label: {
+                        Text("ペアリングファイルを選んで配置")
+                    }
+                    .disabled(engine.busy)
+                    Button {
+                        shareItem = engine.exportPairingFile().map { AppNextShareItem(url: $0) }
+                    } label: {
+                        Text("ペアリングファイルを取り出す")
+                    }
+                    .disabled(engine.busy)
                 }
 
                 section(title: "新規インストール",
@@ -203,6 +229,22 @@ struct AppNextSignView: View {
                 Task { await engine.importCertificateFiles(at: urls) }
             }
         }
+        .fileImporter(
+            isPresented: $showPairingImporter,
+            allowedContentTypes: [
+                UTType(filenameExtension: "plist") ?? .data,
+                UTType(filenameExtension: "mobiledevicepairing") ?? .data,
+                .data,
+            ],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                engine.importPairingFile(at: url)
+            }
+        }
+        .sheet(item: $shareItem) { item in
+            AppNextShareSheet(url: item.url)
+        }
         .alert("証明書がありません", isPresented: $engine.showCertImportPrompt) {
             Button("証明書をインポート") { showCertImporter = true }
             Button("閉じる", role: .cancel) {}
@@ -226,6 +268,8 @@ struct AppNextSignView: View {
         }
         .onAppear {
             engine.refreshImportedDescription()
+            engine.refreshJITLessDescription()
+            engine.refreshPairingDescription()
             if engine.sourceApps.isEmpty {
                 Task { await engine.loadSourceApps() }
             }
@@ -262,4 +306,18 @@ struct AppNextSignView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+
+struct AppNextShareItem: Identifiable {
+    var url: URL
+    var id: String { url.absoluteString }
+}
+
+struct AppNextShareSheet: UIViewControllerRepresentable {
+    var url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
