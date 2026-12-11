@@ -91,6 +91,10 @@ jobs:
           git clone --filter=blob:none https://github.com/LiveContainer/LiveContainer.git upstream
           git -C upstream checkout "$UPSTREAM_SHA"
           git -C upstream submodule update --init --recursive
+          # minimuxer must be a local Swift package (it depends on
+          # local packages); clone it into the tree for transform.
+          git clone --depth 1 --branch develop --recurse-submodules --shallow-submodules https://github.com/SideStore/minimuxer upstream/Dependencies/minimuxer
+          git -C upstream/Dependencies/minimuxer rev-parse HEAD
 
       - name: Apply AppNext transform (asserted; fails on upstream drift)
         run: |
