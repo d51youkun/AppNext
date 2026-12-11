@@ -212,11 +212,13 @@ def step_hostsign(tree, hostsign_dir):
                         AppNextSignView()
                     } label: {
                         Text("AppNextストア（署名・インストール）")
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } header: {
                     Text("AppNext")
                 } footer: {
                     Text("Apple IDログイン、証明書の取り出し、IPAインストール、リフレッシュを本体側で行います。")
+                        .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
                     'settings hostsign link')
