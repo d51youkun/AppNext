@@ -175,11 +175,22 @@ final class AppNextSignEngine: ObservableObject {
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
+              let rawJSON = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AppNextSignError.message("anisetteデータを取得できませんでした")
         }
+        // The anisette server spells keys like "X-MMe-Client-Info"
+        // (capital MMe) while "X-Mme-Device-Id" uses Mme, so match
+        // keys case-insensitively instead of guessing the casing.
+        var json: [String: String] = [:]
+        for (key, rawValue) in rawJSON {
+            if let text = rawValue as? String {
+                json[key.lowercased()] = text
+            } else if let number = rawValue as? NSNumber {
+                json[key.lowercased()] = number.stringValue
+            }
+        }
         func value(_ key: String) throws -> String {
-            guard let v = json[key], !v.isEmpty else {
+            guard let v = json[key.lowercased()], !v.isEmpty else {
                 throw AppNextSignError.message("anisetteデータに \(key) がありません")
             }
             return v
@@ -195,7 +206,7 @@ final class AppNextSignEngine: ObservableObject {
             routingInfo: UInt64(try value("X-Apple-I-MD-RINFO")) ?? 0,
             deviceUniqueIdentifier: try value("X-Mme-Device-Id"),
             deviceSerialNumber: try value("X-Apple-I-SRL-NO"),
-            deviceDescription: try value("X-Mme-Client-Info"),
+            deviceDescription: try value("X-MMe-Client-Info"),
             date: date,
             locale: Locale(identifier: (try? value("X-Apple-Locale")) ?? "ja_JP"),
             timeZone: TimeZone(identifier: (try? value("X-Apple-I-TimeZone")) ?? "Asia/Tokyo") ?? .current
@@ -204,15 +215,25 @@ final class AppNextSignEngine: ObservableObject {
 
     // MARK: - Apple ID login + certificate extraction
 
+    private var lastLoginFailureAt: Date?
+
     func loginAndExtractCertificate(password: String, revokeOldestIfNeeded: Bool) async {
         guard !busy else { return }
+        // One attempt per explicit tap; ignore taps that land within
+        // a few seconds of a failure so they cannot spin in a loop.
+        if let failedAt = lastLoginFailureAt,
+           Date().timeIntervalSince(failedAt) < 3 {
+            return
+        }
         busy = true
         defer { busy = false }
         do {
             try await login(password: password)
             try await ensureCertificate(revokeOldestIfNeeded: revokeOldestIfNeeded)
+            lastLoginFailureAt = nil
             log("証明書の取り出しが完了しました")
         } catch {
+            lastLoginFailureAt = Date()
             log("失敗: \(error.localizedDescription)")
         }
     }
