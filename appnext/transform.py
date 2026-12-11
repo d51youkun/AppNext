@@ -211,7 +211,7 @@ def step_hostsign(tree, hostsign_dir):
                     NavigationLink {
                         AppNextSignView()
                     } label: {
-                        Text("署名・インストール")
+                        Text("AppNextストア（署名・インストール）")
                     }
                 } header: {
                     Text("AppNext")
