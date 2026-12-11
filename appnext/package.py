@@ -217,7 +217,8 @@ def step_host(app, version, assets):
     for type_name, uti in (('Signing Certificate', 'com.rsa.pkcs-12'),
                            ('Provisioning Profile',
                             'com.apple.mobileprovision'),
-                           ('Certificate Package', 'public.zip-archive')):
+                           ('Certificate Package', 'public.zip-archive'),
+                           ('iOS App', 'com.apple.itunes.ipa')):
         if uti not in declared:
             doc_types.append({'CFBundleTypeName': type_name,
                               'CFBundleTypeRole': 'Viewer',
@@ -236,6 +237,18 @@ def step_host(app, version, assets):
                 'UTTypeConformsTo': ['public.data'],
                 'UTTypeTagSpecification': {
                     'public.filename-extension': ext}})
+    # Host-side signing/install (AppNextSign): device connection over
+    # LocalDevVPN needs the local-network prompt and RemotePairing
+    # Bonjour service discovery.
+    info['NSLocalNetworkUsageDescription'] = (
+        'AppNextは、IPAのインストールとリフレッシュのために'
+        'LocalDevVPN経由でこの端末に接続します。')
+    bonjour = info.setdefault('NSBonjourServices', [])
+    for service in ('_remotepairing._tcp',
+                    '_remotepairing-pairable-host._tcp',
+                    '_remotepairing-manual-pairing._tcp'):
+        if service not in bonjour:
+            bonjour.append(service)
     info['UIFileSharingEnabled'] = True
     info['LSSupportsOpeningDocumentsInPlace'] = True
     schemes = []
