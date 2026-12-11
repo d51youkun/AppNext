@@ -25,6 +25,10 @@ struct AppNextSignView: View {
     @State private var shareItem: AppNextShareItem?
 
     var body: some View {
+        withAlerts
+    }
+
+    private var scrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 progressBlock
@@ -41,6 +45,10 @@ struct AppNextSignView: View {
         }
         .navigationTitle("AppNextストア（署名・インストール）")
         .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
+    }
+
+    private var withImporters: some View {
+        scrollContent
         .fileImporter(
             isPresented: $showIPAImporter,
             allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data],
@@ -77,6 +85,10 @@ struct AppNextSignView: View {
                 engine.importPairingFile(at: url)
             }
         }
+    }
+
+    private var withAlerts: some View {
+        withImporters
         .sheet(item: $shareItem) { item in
             AppNextShareSheet(url: item.url)
         }
