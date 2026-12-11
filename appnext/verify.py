@@ -55,6 +55,13 @@ def main():
     check('certificate document types declared',
           {'com.rsa.pkcs-12', 'com.apple.mobileprovision',
            'public.zip-archive'} <= doc_utis, str(sorted(doc_utis)))
+    check('IPA document type declared',
+          'com.apple.itunes.ipa' in doc_utis, str(sorted(doc_utis)))
+    check('local network usage description present',
+          bool(info.get('NSLocalNetworkUsageDescription')))
+    check('remotepairing bonjour services declared',
+          '_remotepairing._tcp' in info.get('NSBonjourServices', []),
+          str(info.get('NSBonjourServices')))
     check('file sharing on (証明書 folder visible in Files)',
           info.get('UIFileSharingEnabled') is True and
           info.get('LSSupportsOpeningDocumentsInPlace') is True)
@@ -119,6 +126,16 @@ def main():
                  'LiveContainerSwiftUI')
     check('AppNext2/3 container names',
           b'AppNext2' in lcsui and b'AppNext3' in lcsui)
+    # Host-side signing engine traces (AppNextSign).
+    for needle in (b'AppNextSignEngine', b'ani.sidestore.io',
+                   b'AppNextSigningCertificate.p12'):
+        check(f'hostsign trace {needle.decode()}', needle in lcsui)
+    check('hostsign Japanese UI trace',
+          '署名・インストール'.encode('utf-8') in lcsui
+          or '署名・インストール'.encode('utf-16-le') in lcsui)
+    check('hostsign login UI trace',
+          '証明書を取り出す'.encode('utf-8') in lcsui
+          or '証明書を取り出す'.encode('utf-16-le') in lcsui)
 
     # Executable bits + CodeResources hash integrity for host/store.
     for rel in ('LiveContainer',
