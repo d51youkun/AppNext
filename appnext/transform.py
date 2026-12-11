@@ -157,6 +157,12 @@ def step_patch(tree, patch_path, cert_patch_path):
             fail(f'SideStoreHooks.m missing {needle!r} after patch')
     if 'hook_colorNamed' in hooks:
         fail('store color hook present; store UI must stay stock')
+    # The insets hook must be on NSCollectionLayoutItem (the class
+    # defining setContentInsets:); on Group it swaps Item's IMP and
+    # plain items crash with unrecognized hook_setContentInsets:.
+    if '@implementation NSCollectionLayoutItem(SideStoreHooksLayout)' not in hooks \
+            or 'NSCollectionLayoutGroup(SideStoreHooksLayout)' in hooks:
+        fail('layout insets hook must target NSCollectionLayoutItem')
     log('  patch applied; hooks verified, no store color hook')
 
 
