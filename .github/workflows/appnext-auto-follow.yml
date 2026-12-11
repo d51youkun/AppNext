@@ -99,6 +99,7 @@ jobs:
             --assets appnext/assets \
             --patch appnext/patches/appnext-lc.patch \
             --cert-patch appnext/patches/appnext-cert.patch \
+            --hostsign appnext/hostsign \
             --version "$VERSION"
 
       - uses: maxim-lobanov/setup-xcode@v1
@@ -181,6 +182,7 @@ jobs:
           - 内蔵ストア：AltStore 同梱（色とUIは元のまま、ログインは AltStore 方式、日本語化、既定ソースは AppNext ソースのみ）
           - 「見つける」タブのレイアウト例外（スクリーンショット寸法が取れない場合の NaN インセット）への是正フック入り
           - 証明書インポート／エクスポート：ファイルアプリで AppNext の「証明書」フォルダに E-Sign の証明書パッケージ（.zip）や .p12（.mobileprovision・パスワード .txt 同梱可）を入れて内蔵ストアを開き直すと自動で取り込みます。単体 AltStore からエクスポートした .p12 も同じ方法で取り込めます。現在の証明書は「証明書/Exported」に書き出されます。取り込んだ証明書は、発行したチームの Apple ID でサインインしたときに署名・リフレッシュに使われます（別チームの証明書は使えません）。詳しくは「証明書/使い方.txt」を参照してください
+          - 本体側の署名・インストール：設定の「署名・インストール」から、Apple IDでログインして証明書を取り出し、IPAを選んでインストール、キャッシュしたIPAの再署名＋入れ直し（リフレッシュ）が本体側でできます。取り込み証明書（E-Signなど）は同梱プロファイルで署名するため別チームの証明書でも使えます。インストールにはLocalDevVPNとペアリングファイルが必要です
           - StikDebug 同梱（JIT はこちら経由）
           - バンドルID・アプリグループID・既存URLスキームは不変
 
