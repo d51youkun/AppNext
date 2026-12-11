@@ -37,6 +37,20 @@ struct AppNextImportedPair {
     var label: String
 }
 
+struct AppNextLogEntry: Identifiable {
+    var id: Int
+    var text: String
+}
+
+struct AppNextSourceApp: Identifiable {
+    var id: String { bundleID }
+    var name: String
+    var bundleID: String
+    var version: String
+    var downloadURL: URL
+    var subtitle: String
+}
+
 enum AppNextSignError: LocalizedError {
     case message(String)
     var errorDescription: String? {
@@ -52,7 +66,13 @@ final class AppNextSignEngine: ObservableObject {
 
     @Published var busy = false
     @Published var statusText = ""
-    @Published var logLines: [String] = []
+    @Published var logLines: [AppNextLogEntry] = []
+    /// Install/refresh progress 0...1 with a Japanese stage label.
+    @Published var progress: Double = 0
+    @Published var progressLabel = ""
+    @Published var showCertImportPrompt = false
+    @Published var sourceApps: [AppNextSourceApp] = []
+    @Published var sourceDescription = ""
     @Published var appleID: String = UserDefaults.standard.string(forKey: "AppNextSignAppleID") ?? ""
     @Published var teamDescription = ""
     @Published var certificateDescription = ""
@@ -118,9 +138,22 @@ final class AppNextSignEngine: ObservableObject {
 
     // MARK: - Logging
 
+    private var logSequence = 0
+    private var lastLogText = ""
+    private var lastLogAt = Date.distantPast
+
     func log(_ text: String) {
-        let line = "[\(Self.timeFormatter.string(from: Date()))] \(text)"
-        logLines.append(line)
+        // Drop exact duplicates landing back-to-back (the picker and
+        // retry paths could emit the same line twice).
+        let now = Date()
+        if text == lastLogText, now.timeIntervalSince(lastLogAt) < 2 {
+            return
+        }
+        lastLogText = text
+        lastLogAt = now
+        let line = "[\(Self.timeFormatter.string(from: now))] \(text)"
+        logSequence += 1
+        logLines.append(AppNextLogEntry(id: logSequence, text: line))
         if logLines.count > 300 { logLines.removeFirst(logLines.count - 300) }
         statusText = text
         let logURL = signDirectory.appendingPathComponent("log.txt")
@@ -244,6 +277,7 @@ final class AppNextSignEngine: ObservableObject {
         } catch {
             lastLoginFailureAt = Date()
             log("失敗: \(error.localizedDescription)")
+            promptCertImportIfNeeded(error)
         }
     }
 
@@ -845,10 +879,91 @@ final class AppNextSignEngine: ObservableObject {
         return try await Minimuxer.shared.core.fetchUDID()
     }
 
+    // MARK: - Progress
+
+    func setProgress(_ value: Double, _ label: String) {
+        progress = min(max(value, 0), 1)
+        progressLabel = label
+    }
+
+    // MARK: - Source (store) apps
+
+    private let sourceURL = "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json"
+
+    func loadSourceApps() async {
+        guard let url = URL(string: sourceURL) else { return }
+        do {
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            let (data, _) = try await URLSession.shared.data(for: request)
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let apps = root["apps"] as? [[String: Any]] else {
+                throw AppNextSignError.message("ソースを読めませんでした")
+            }
+            var seen = Set<String>()
+            var results: [AppNextSourceApp] = []
+            for app in apps {
+                guard let name = app["name"] as? String,
+                      let bundleID = app["bundleIdentifier"] as? String,
+                      let download = app["downloadURL"] as? String,
+                      let downloadURL = URL(string: download),
+                      !seen.contains(download) else { continue }
+                seen.insert(download)
+                results.append(AppNextSourceApp(
+                    name: name, bundleID: bundleID,
+                    version: app["version"] as? String ?? "",
+                    downloadURL: downloadURL,
+                    subtitle: app["subtitle"] as? String ?? ""))
+            }
+            sourceApps = results
+            sourceDescription = ""
+        } catch {
+            sourceDescription = "ソースの取得に失敗しました: \(error.localizedDescription)"
+        }
+    }
+
+    func installFromSource(_ app: AppNextSourceApp) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            setProgress(0.05, "ダウンロード中: \(app.name)")
+            log("ダウンロード中: \(app.name) \(app.version)")
+            let (tempURL, _) = try await URLSession.shared.download(from: app.downloadURL)
+            let cachedName = "\(app.name)-\(app.version).ipa"
+            let cachedURL = cacheDirectory.appendingPathComponent(cachedName)
+            try? FileManager.default.removeItem(at: cachedURL)
+            try FileManager.default.moveItem(at: tempURL, to: cachedURL)
+            setProgress(0.15, "ダウンロード完了")
+            try await signAndInstall(originalIPA: cachedURL, cachedName: cachedName)
+        } catch {
+            setProgress(0, "")
+            log("失敗: \(error.localizedDescription)")
+            promptCertImportIfNeeded(error)
+        }
+    }
+
+    private func promptCertImportIfNeeded(_ error: Error) {
+        let text = error.localizedDescription
+        if text.contains("証明書がありません") || text.contains("インポートしてください")
+            || text.contains("一致するプロファイルがありません") {
+            showCertImportPrompt = true
+        }
+    }
+
     // MARK: - Sign + install
+
+    private var lastInstallPick: (name: String, at: Date)?
 
     func installIPA(at pickedURL: URL) async {
         guard !busy else { return }
+        // The file picker can deliver the same pick twice; ignore a
+        // repeat of the same file within a few seconds.
+        if let last = lastInstallPick, last.name == pickedURL.lastPathComponent,
+           Date().timeIntervalSince(last.at) < 3 {
+            return
+        }
+        lastInstallPick = (pickedURL.lastPathComponent, Date())
         busy = true
         defer { busy = false }
         do {
@@ -862,7 +977,9 @@ final class AppNextSignEngine: ObservableObject {
             }
             try await signAndInstall(originalIPA: cachedURL, cachedName: cachedName)
         } catch {
+            setProgress(0, "")
             log("失敗: \(error.localizedDescription)")
+            promptCertImportIfNeeded(error)
         }
     }
 
@@ -875,9 +992,12 @@ final class AppNextSignEngine: ObservableObject {
             guard FileManager.default.fileExists(atPath: cachedURL.path) else {
                 throw AppNextSignError.message("元のIPAがキャッシュにありません。再度IPAを選んでインストールしてください")
             }
+            setProgress(0.05, "リフレッシュ中: \(app.name)")
             try await signAndInstall(originalIPA: cachedURL, cachedName: app.cachedIPAFileName)
         } catch {
+            setProgress(0, "")
             log("失敗: \(error.localizedDescription)")
+            promptCertImportIfNeeded(error)
         }
     }
 
@@ -921,6 +1041,7 @@ final class AppNextSignEngine: ObservableObject {
     }
 
     private func signAndInstall(originalIPA: URL, cachedName: String) async throws {
+        setProgress(0.2, "IPAを確認中")
         log("IPAを確認中: \(cachedName)")
         let info = try inspectIPA(originalIPA)
         defer { try? FileManager.default.removeItem(at: info.appURL.deletingLastPathComponent()) }
@@ -1090,6 +1211,7 @@ final class AppNextSignEngine: ObservableObject {
 
     private func sign(appURL: URL, team: ALTTeam, certificate: ALTCertificate,
                       profiles: [ALTProvisioningProfile]) async throws {
+        setProgress(0.45, "署名中")
         log("署名中…")
         let signer = ALTSigner(team: team, certificate: certificate)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -1107,13 +1229,17 @@ final class AppNextSignEngine: ObservableObject {
     private func installSignedApp(info: AppBundleInfo, installedBundleID: String,
                                   cachedName: String, source: String,
                                   profileExpiration: Date?) async throws {
+        setProgress(0.65, "インストール用に梱包中")
         let signedIPA = try FileManager.default.zipAppBundle(at: info.appURL)
         try await ensureMinimuxer()
+        setProgress(0.8, "端末へ送信中（LocalDevVPN）")
         log("端末へ送信中…（LocalDevVPN）")
         let bytes = try Data(contentsOf: signedIPA, options: .mappedIfSafe)
         try await Minimuxer.shared.core.sendIpaAfc(bundleId: installedBundleID, ipaBytes: bytes)
+        setProgress(0.92, "インストール中")
         log("インストール中…")
         try await Minimuxer.shared.core.installIpa(bundleId: installedBundleID)
+        setProgress(1.0, "インストール完了")
         log("インストール完了: \(info.name) (\(installedBundleID))")
         upsertManaged(AppNextManagedApp(
             name: info.name,
