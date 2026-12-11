@@ -166,10 +166,12 @@ def step_patch(tree, patch_path, cert_patch_path):
 # requirements are rejected), so both track their develop branch.
 HOSTSIGN_PACKAGES = [
     # (package name, repo URL or local relative path, product name)
-    # minimuxer must be a local package: it depends on local packages
-    # (Common/DeviceGateway), which remote requirements reject. The
-    # workflow clones it into Dependencies/minimuxer before transform.
-    ('AltSign', 'https://github.com/SideStore/AltSign', 'AltSign-Static'),
+    # Both must be local packages: minimuxer depends on local packages
+    # (Common/DeviceGateway), which remote requirements reject, and
+    # AltSign's OpenSSL target name conflicts with RemotePairingKit's
+    # OpenSSL target, so the workflow clones AltSign locally and
+    # renames that target before transform.
+    ('AltSign', 'Dependencies/AltSign', 'AltSign-Static'),
     ('minimuxer', 'Dependencies/minimuxer', 'Minimuxer'),
 ]
 
@@ -280,7 +282,7 @@ def step_hostsign(tree, hostsign_dir):
         '\t\t\t\t17FCB2D12F1B26B90070E560 /* SwiftASN1 */,\n\t\t\t);',
         product_refs, 'target packageProductDependencies')
     open(pbx_path, 'w', encoding='utf-8').write(pbx)
-    log('  hostsign: AltSign (remote) + minimuxer (local) SwiftPM deps')
+    log('  hostsign: AltSign + minimuxer local SwiftPM deps')
 
 
 def step_xcstrings(tree):
