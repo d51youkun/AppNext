@@ -1,0 +1,143 @@
+name: Build AppNext Loader (companion)
+
+# AppNext 本体の自動追従パイプラインとは独立した、macOS コンパニオン専用ワークフロー。
+# companion/ 配下とこのワークフロー自体の変更でだけ動く。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "companion/**"
+      - ".github/workflows/build-companion.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-companion
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust ツールチェーン
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+          cargo --version
+
+      - name: バージョン取得
+        id: version
+        run: |
+          VERSION=$(grep -m1 '^version' companion/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "AppNext Loader $VERSION"
+
+      - name: ビルド (arm64)
+        working-directory: companion
+        run: cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: ビルド (x86_64)
+        working-directory: companion
+        run: cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: .app 組み立て
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          APP="dist/AppNext Loader.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          lipo -create \
+            companion/target/aarch64-apple-darwin/release/appnext-loader \
+            companion/target/x86_64-apple-darwin/release/appnext-loader \
+            -output "$APP/Contents/MacOS/AppNextLoader"
+          chmod +x "$APP/Contents/MacOS/AppNextLoader"
+
+          # アイコン（リポジトリ内の AppNext アイコンを使う。失敗しても続行）
+          if [ -f source/icon.png ]; then
+            ICONSET=$(mktemp -d)/AppIcon.iconset
+            mkdir -p "$ICONSET"
+            for size in 16 32 64 128 256 512 1024; do
+              sips -z $size $size source/icon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null || true
+            done
+            iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" || true
+          fi
+
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleName</key>
+              <string>AppNext Loader</string>
+              <key>CFBundleDisplayName</key>
+              <string>AppNext Loader</string>
+              <key>CFBundleIdentifier</key>
+              <string>com.d51youkun.appnext.loader</string>
+              <key>CFBundleExecutable</key>
+              <string>AppNextLoader</string>
+              <key>CFBundleIconFile</key>
+              <string>AppIcon</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleShortVersionString</key>
+              <string>${VERSION}</string>
+              <key>CFBundleVersion</key>
+              <string>${VERSION}</string>
+              <key>LSMinimumSystemVersion</key>
+              <string>12.0</string>
+              <key>NSHighResolutionCapable</key>
+              <true/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$APP/Contents/Info.plist"
+
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          codesign -dv "$APP" 2>&1 | head -20
+
+      - name: 検証
+        run: |
+          set -euo pipefail
+          APP="dist/AppNext Loader.app"
+          test -x "$APP/Contents/MacOS/AppNextLoader"
+          file "$APP/Contents/MacOS/AppNextLoader"
+          lipo -info "$APP/Contents/MacOS/AppNextLoader"
+          "$APP/Contents/MacOS/AppNextLoader" --self-check
+          du -sh "$APP"
+          find "$APP" -type f | sort
+
+      - name: zip 化
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ditto -c -k --keepParent "AppNext Loader.app" "AppNext-Loader-${VERSION}-macOS.zip"
+          shasum -a 256 "AppNext-Loader-${VERSION}-macOS.zip" | tee "AppNext-Loader-${VERSION}-macOS.zip.sha256"
+          ls -la
+
+      - name: Release 公開
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="companion-v${VERSION}"
+          ZIP="dist/AppNext-Loader-${VERSION}-macOS.zip"
+          SHA="dist/AppNext-Loader-${VERSION}-macOS.zip.sha256"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" "$SHA" --clobber
+          else
+            gh release create "$TAG" "$ZIP" "$SHA" \
+              --title "AppNext Loader ${VERSION} (macOS)" \
+              --notes-file companion/RELEASE_NOTES.md
+          fi
+          gh release view "$TAG" --json url,assets
