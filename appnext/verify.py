@@ -275,6 +275,17 @@ def main():
     check('anisette client-info key casing',
           b'X-MMe-Client-Info' in lcsui
           and b'X-Mme-Client-Info' not in lcsui)
+    # Certificate import as-is (picker .p12/.mobileprovision/.zip,
+    # keychain persistence, cert-limit guidance to import instead
+    # of revoking).
+    check('certificate import UI trace',
+          '証明書をインポート'.encode('utf-8') in lcsui
+          or '証明書をインポート'.encode('utf-16-le') in lcsui)
+    check('certificate import keychain trace',
+          b'importedCertP12' in lcsui)
+    check('cert-limit import guidance trace',
+          '既存の証明書をインポートしてください'.encode('utf-8') in lcsui
+          or '既存の証明書をインポートしてください'.encode('utf-16-le') in lcsui)
 
     # Executable bits + CodeResources hash integrity for host/store.
     for rel in ('LiveContainer',
