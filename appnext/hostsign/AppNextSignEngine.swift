@@ -15,6 +15,7 @@
 
 import Foundation
 import UIKit
+import Compression
 import AltSign
 import Minimuxer
 import MinimuxerCommon
@@ -59,6 +60,8 @@ final class AppNextSignEngine: ObservableObject {
     @Published var managedApps: [AppNextManagedApp] = []
     @Published var showTwoFactor = false
     @Published var twoFactorCode = ""
+    @Published var showImportPassword = false
+    @Published var importPassword = ""
 
     private var account: ALTAccount?
     private var session: ALTAppleAPISession?
@@ -80,6 +83,12 @@ final class AppNextSignEngine: ObservableObject {
         }
         if let serial = keychainRead("certificateSerial") {
             certificateDescription = "保存済み証明書: \(serial)"
+        }
+        // Load the stored certificate so signing/refresh can use it
+        // after a relaunch without extracting it again.
+        if let storedData = keychainReadData("certificateP12"),
+           let stored = try? ALTCertificate(p12Data: storedData, password: "") {
+            certificate = stored
         }
     }
 
@@ -310,26 +319,41 @@ final class AppNextSignEngine: ObservableObject {
         guard let team, let session else {
             throw AppNextSignError.message("先にApple IDでサインインしてください")
         }
-        // Reuse the stored certificate when the portal still lists it.
+        // Reuse an existing certificate (stored or imported as-is)
+        // when the portal still lists it. This is the way out of the
+        // certificate limit: no new certificate is created and
+        // nothing is revoked.
+        let portalCerts = try await fetchCertificates(team: team, session: session)
+        var candidates: [(ALTCertificate, String)] = []
         if let storedData = keychainReadData("certificateP12"),
            let stored = try? ALTCertificate(p12Data: storedData, password: "") {
-            let portalCerts = try await fetchCertificates(team: team, session: session)
-            if portalCerts.contains(where: { $0.serialNumber == stored.serialNumber }) {
-                certificate = stored
-                certificateDescription = "証明書: \(stored.serialNumber)"
-                log("保存済み証明書を再利用します: \(stored.serialNumber)")
-                try exportCertificate(stored)
-                return
-            }
-            log("保存済み証明書はポータルに無いため、新しく作成します")
+            candidates.append((stored, "保存済み証明書"))
+        }
+        candidates += allImportedCertificates()
+        if let match = candidates.first(where: { candidate in
+            portalCerts.contains(where: { $0.serialNumber == candidate.0.serialNumber })
+        }) {
+            certificate = match.0
+            certificateDescription = "証明書: \(match.0.serialNumber)"
+            log("既存の証明書をそのまま使います（\(match.1)）: \(match.0.serialNumber)")
+            try storeCertificate(match.0)
+            return
+        }
+        if !candidates.isEmpty {
+            log("手元の証明書はこのチームのポータルに無いため、新しく作成します")
         }
         do {
             let created = try await addCertificate(team: team, session: session)
             try storeCertificate(created)
         } catch {
-            let nsError = error as NSError
-            let tooMany = nsError.localizedDescription.localizedCaseInsensitiveContains("too many")
-                || nsError.localizedDescription.contains("証明書")
+            let description = (error as NSError).localizedDescription
+            let tooMany = description.localizedCaseInsensitiveContains("maximum number of certificates")
+                || description.localizedCaseInsensitiveContains("too many")
+                || description.contains("上限")
+            if tooMany && !revokeOldestIfNeeded {
+                throw AppNextSignError.message(
+                    "証明書の上限に達しているため新しく作成できません。既存の証明書をインポートしてください（下の「証明書をインポート」から .p12 をそのまま取り込めます。失効はしません）。または、最も古い証明書を失効するトグルをオンにして再試行してください。")
+            }
             guard revokeOldestIfNeeded, tooMany else { throw error }
             log("証明書の上限のため、最も古い証明書を失効して再試行します")
             let portalCerts = try await fetchCertificates(team: team, session: session)
@@ -405,14 +429,268 @@ final class AppNextSignEngine: ObservableObject {
     // MARK: - Imported certificate packages (E-Sign style)
 
     func refreshImportedDescription() {
+        restoreImportedCertificateFromKeychainIfNeeded()
         let pairs = importedPairs()
-        if pairs.isEmpty {
-            importedDescription = "取り込み済み証明書パッケージはありません（証明書フォルダに .p12 と .mobileprovision を入れてください）"
-        } else {
-            importedDescription = pairs.map {
-                "\($0.label): \($0.profile.bundleIdentifier) / チーム \($0.profile.teamIdentifier) / 期限 \(Self.dateFormatter.string(from: $0.profile.expirationDate))"
-            }.joined(separator: "\n")
+        let certs = allImportedCertificates()
+        if pairs.isEmpty && certs.isEmpty {
+            importedDescription = "取り込み済み証明書はありません。「証明書ファイルを選んでインポート」から既存の .p12 をそのまま取り込めます"
+            return
         }
+        var lines = pairs.map {
+            "\($0.label): \($0.profile.bundleIdentifier) / チーム \($0.profile.teamIdentifier) / 期限 \(Self.dateFormatter.string(from: $0.profile.expirationDate))"
+        }
+        let pairedSerials = Set(pairs.map { $0.certificate.serialNumber })
+        for (cert, label) in certs where !pairedSerials.contains(cert.serialNumber) {
+            lines.append("\(label): 証明書 \(cert.serialNumber)（プロファイル無し。Apple IDログイン後にプロファイルを取得して署名・リフレッシュできます）")
+        }
+        importedDescription = lines.joined(separator: "\n")
+    }
+
+    /// Every imported certificate on hand (picker imports and the
+    /// 証明書 folder), deduplicated by serial number.
+    func allImportedCertificates() -> [(ALTCertificate, String)] {
+        var seen = Set<String>()
+        var results: [(ALTCertificate, String)] = []
+        for url in collectFiles(extensions: ["p12", "pfx"]) {
+            guard let data = try? Data(contentsOf: url) else { continue }
+            for password in passwordCandidates(near: url) {
+                if let cert = try? ALTCertificate(p12Data: data, password: password),
+                   !seen.contains(cert.serialNumber) {
+                    seen.insert(cert.serialNumber)
+                    results.append((cert, url.lastPathComponent))
+                    break
+                }
+            }
+        }
+        return results
+    }
+
+    private var importedDirectory: URL {
+        let dir = certificateDirectory.appendingPathComponent("Imported", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func restoreImportedCertificateFromKeychainIfNeeded() {
+        guard let data = keychainReadData("importedCertP12"),
+              let cert = try? ALTCertificate(p12Data: data, password: "") else { return }
+        let dest = importedDirectory.appendingPathComponent("imported-\(cert.serialNumber).p12")
+        if !FileManager.default.fileExists(atPath: dest.path) {
+            try? data.write(to: dest, options: .atomic)
+        }
+    }
+
+    // MARK: - Certificate import (picker)
+
+    private var pendingImportP12: [(data: Data, name: String)] = []
+
+    func importCertificateFiles(at pickedURLs: [URL]) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        var imported = 0
+        for pickedURL in pickedURLs {
+            let scoped = pickedURL.startAccessingSecurityScopedResource()
+            do {
+                imported += try importOneFile(at: pickedURL, passwordHints: [""])
+            } catch {
+                log("インポート失敗（\(pickedURL.lastPathComponent)）: \(error.localizedDescription)")
+            }
+            if scoped { pickedURL.stopAccessingSecurityScopedResource() }
+        }
+        refreshImportedDescription()
+        if imported > 0 {
+            log("証明書のインポートが終わりました（\(imported)件）。署名・インストール・リフレッシュに使えます")
+            await adoptImportedCertificateIfPossible()
+        }
+    }
+
+    /// Returns the number of items stored. A .p12 that needs a
+    /// password is queued and the password alert is shown instead.
+    private func importOneFile(at url: URL, passwordHints: [String]) throws -> Int {
+        switch url.pathExtension.lowercased() {
+        case "p12", "pfx":
+            let data = try Data(contentsOf: url)
+            for password in passwordHints {
+                if let cert = try? ALTCertificate(p12Data: data, password: password) {
+                    try storeImportedCertificate(cert, originalName: url.lastPathComponent)
+                    return 1
+                }
+            }
+            pendingImportP12.append((data, url.lastPathComponent))
+            importPassword = ""
+            showImportPassword = true
+            log("証明書のパスワード入力待ちです: \(url.lastPathComponent)")
+            return 0
+        case "mobileprovision":
+            let data = try Data(contentsOf: url)
+            guard let profile = ALTProvisioningProfile(data: data) else {
+                throw AppNextSignError.message("プロファイルを読めませんでした")
+            }
+            let dest = importedDirectory.appendingPathComponent(
+                "imported-\(profile.bundleIdentifier).mobileprovision")
+            try data.write(to: dest, options: .atomic)
+            log("プロファイルを取り込みました: \(profile.bundleIdentifier) / チーム \(profile.teamIdentifier) / 期限 \(Self.dateFormatter.string(from: profile.expirationDate))")
+            return 1
+        case "zip":
+            let data = try Data(contentsOf: url)
+            let entries = try Self.unzipEntries(data)
+            var hints = [""]
+            for entry in entries where entry.name.lowercased().hasSuffix(".txt") {
+                if let text = String(data: entry.data, encoding: .utf8) {
+                    let firstLine = text.components(separatedBy: .newlines).first ?? ""
+                    let value = firstLine.contains(":")
+                        ? String(firstLine.split(separator: ":", maxSplits: 1).last ?? "")
+                            .trimmingCharacters(in: .whitespaces)
+                        : firstLine.trimmingCharacters(in: .whitespaces)
+                    if !value.isEmpty { hints.append(value) }
+                }
+            }
+            var count = 0
+            let tempDir = signDirectory.appendingPathComponent("import-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            for entry in entries {
+                let name = (entry.name as NSString).lastPathComponent
+                guard ["p12", "pfx", "mobileprovision"].contains(
+                    (name as NSString).pathExtension.lowercased()) else { continue }
+                let tempURL = tempDir.appendingPathComponent(name)
+                try entry.data.write(to: tempURL)
+                count += try importOneFile(at: tempURL, passwordHints: hints)
+            }
+            if count == 0 && pendingImportP12.isEmpty {
+                throw AppNextSignError.message("zipの中に証明書（.p12）やプロファイルが見つかりませんでした")
+            }
+            return count
+        default:
+            throw AppNextSignError.message("対応していないファイルです（.p12 / .mobileprovision / .zip）")
+        }
+    }
+
+    private func storeImportedCertificate(_ cert: ALTCertificate, originalName: String) throws {
+        // Re-encrypt with an empty password so it can be reopened
+        // after relaunch without asking again; keep a keychain copy
+        // as well as the file in 証明書/Imported.
+        let p12 = try cert.encryptedP12Data(password: "")
+        let dest = importedDirectory.appendingPathComponent("imported-\(cert.serialNumber).p12")
+        try p12.write(to: dest, options: .atomic)
+        keychainWrite("importedCertP12", p12)
+        keychainWrite("importedCertSerial", cert.serialNumber.data(using: .utf8))
+        log("証明書を取り込みました: \(originalName) / シリアル \(cert.serialNumber)")
+    }
+
+    func submitImportPassword() {
+        let password = importPassword
+        showImportPassword = false
+        importPassword = ""
+        let pending = pendingImportP12
+        pendingImportP12 = []
+        Task { @MainActor in
+            var imported = 0
+            for item in pending {
+                if let cert = try? ALTCertificate(p12Data: item.data, password: password) {
+                    do {
+                        try storeImportedCertificate(cert, originalName: item.name)
+                        imported += 1
+                    } catch {
+                        log("インポート失敗（\(item.name)）: \(error.localizedDescription)")
+                    }
+                } else {
+                    log("インポート失敗（\(item.name)）: パスワードが違うか、証明書を読めませんでした")
+                }
+            }
+            refreshImportedDescription()
+            if imported > 0 {
+                log("証明書のインポートが終わりました（\(imported)件）。署名・インストール・リフレッシュに使えます")
+                await adoptImportedCertificateIfPossible()
+            }
+        }
+    }
+
+    func cancelImportPassword() {
+        showImportPassword = false
+        importPassword = ""
+        pendingImportP12 = []
+        log("証明書のインポートをキャンセルしました")
+    }
+
+    /// If already signed in, adopt an imported certificate that the
+    /// portal lists for the team so signing/refresh use it right away.
+    private func adoptImportedCertificateIfPossible() async {
+        guard let team, let session else {
+            log("プロファイルが一致するアプリはそのまま署名できます。一致しないアプリはApple IDでログインすると、この証明書でプロファイルを取得して署名・リフレッシュできます")
+            return
+        }
+        do {
+            let portalCerts = try await fetchCertificates(team: team, session: session)
+            if let match = allImportedCertificates().first(where: { candidate in
+                portalCerts.contains(where: { $0.serialNumber == candidate.0.serialNumber })
+            }) {
+                certificate = match.0
+                certificateDescription = "証明書: \(match.0.serialNumber)"
+                try storeCertificate(match.0)
+                log("インポートした証明書をこのチームの証明書として使います: \(match.0.serialNumber)")
+            } else {
+                log("インポートした証明書はこのチームのポータルにありませんでした。プロファイル同梱のパッケージならそのまま署名できます")
+            }
+        } catch {
+            log("証明書の照合に失敗しました: \(error.localizedDescription)")
+        }
+    }
+
+    /// Minimal ZIP reader (stored + deflate) for certificate
+    /// packages; AltSign's unzipArchive is internal.
+    private static func unzipEntries(_ data: Data) throws -> [(name: String, data: Data)] {
+        func u16(_ offset: Int) -> Int {
+            Int(data[offset]) | (Int(data[offset + 1]) << 8)
+        }
+        func u32(_ offset: Int) -> Int {
+            Int(data[offset]) | (Int(data[offset + 1]) << 8)
+                | (Int(data[offset + 2]) << 16) | (Int(data[offset + 3]) << 24)
+        }
+        var results: [(String, Data)] = []
+        var offset = 0
+        while offset + 30 <= data.count, u32(offset) == 0x04034b50 {
+            let method = u16(offset + 8)
+            let compressedSize = u32(offset + 18)
+            let uncompressedSize = u32(offset + 22)
+            let nameLength = u16(offset + 26)
+            let extraLength = u16(offset + 28)
+            let nameStart = offset + 30
+            let dataStart = nameStart + nameLength + extraLength
+            guard dataStart + compressedSize <= data.count,
+                  let name = String(data: data[nameStart..<(nameStart + nameLength)],
+                                    encoding: .utf8) else { break }
+            let compressed = data[dataStart..<(dataStart + compressedSize)]
+            if !name.hasSuffix("/"), !name.hasPrefix("__MACOSX") {
+                switch method {
+                case 0:
+                    results.append((name, Data(compressed)))
+                case 8:
+                    var output = Data(count: uncompressedSize)
+                    let decoded = output.withUnsafeMutableBytes { dst -> Int in
+                        compressed.withUnsafeBytes { src -> Int in
+                            compression_decode_buffer(
+                                dst.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                                uncompressedSize,
+                                src.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                                compressedSize, nil, COMPRESSION_ZLIB)
+                        }
+                    }
+                    guard decoded == uncompressedSize else {
+                        throw AppNextSignError.message("zipの展開に失敗しました")
+                    }
+                    results.append((name, output))
+                default:
+                    throw AppNextSignError.message("対応していないzip形式です")
+                }
+            }
+            offset = dataStart + compressedSize
+        }
+        if results.isEmpty {
+            throw AppNextSignError.message("zipを読めませんでした")
+        }
+        return results
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -676,9 +954,18 @@ final class AppNextSignEngine: ObservableObject {
             return
         }
 
-        // 2) Apple ID signing.
+        // 2) Apple ID signing. The certificate may be the imported
+        //    one: adopt it via the portal list when needed (this is
+        //    also how refresh works with an imported certificate
+        //    whose profile does not match the bundle ID).
+        if certificate == nil, team != nil, session != nil {
+            await adoptImportedCertificateIfPossible()
+        }
         guard let team, let session, let certificate else {
-            throw AppNextSignError.message("署名できる証明書がありません。Apple IDでサインインして証明書を取り出すか、証明書フォルダにE-Signのパッケージを入れてください")
+            if !allImportedCertificates().isEmpty {
+                throw AppNextSignError.message("インポートした証明書はありますが、このアプリに一致するプロファイルがありません。Apple IDでログインすると、その証明書でプロファイルを取得して署名・リフレッシュできます")
+            }
+            throw AppNextSignError.message("署名できる証明書がありません。既存の証明書をインポートするか、Apple IDでサインインして証明書を取り出してください")
         }
         try await ensureDeviceRegistered(team: team, session: session)
         let suffix = team.type == .free ? ".\(team.identifier)" : ""
