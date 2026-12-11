@@ -25,6 +25,22 @@ struct AppNextSignView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if engine.busy || engine.progress > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: engine.progress)
+                            .progressViewStyle(.linear)
+                        HStack {
+                            Text(engine.progressLabel.isEmpty ? engine.statusText : engine.progressLabel)
+                                .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Text("\(Int(engine.progress * 100))%")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 section(title: "Apple IDと証明書",
                         footer: "取り出した証明書は「証明書/Exported/AppNextSigningCertificate.p12」に書き出されます。パスワードは保存しません。証明書の上限で作成できない場合は、下の「証明書をインポート」から既存の証明書をそのまま取り込んでください（失効しなくて済みます）。") {
                     TextField("Apple ID（メールアドレス）", text: $engine.appleID)
@@ -69,7 +85,7 @@ struct AppNextSignView: View {
                     }
                 }
 
-                section(title: "IPAインストール",
+                section(title: "新規インストール",
                         footer: "インストールにはLocalDevVPNをオンにし、ペアリングファイルが必要です。取り込みプロファイルが一致する場合は元のバンドルIDのまま、Apple ID署名（無料チーム）の場合はバンドルIDにチームIDが付きます。") {
                     Button {
                         showIPAImporter = true
@@ -77,6 +93,30 @@ struct AppNextSignView: View {
                         Text("IPAを選んでインストール")
                     }
                     .disabled(engine.busy)
+                    if !engine.sourceDescription.isEmpty {
+                        wrappingText(engine.sourceDescription)
+                    }
+                    ForEach(engine.sourceApps) { app in
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                wrappingText(app.name)
+                                wrappingText("バージョン \(app.version)")
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Button("インストール") {
+                                Task { await engine.installFromSource(app) }
+                            }
+                            .disabled(engine.busy)
+                            .font(.footnote)
+                        }
+                    }
+                    Button {
+                        Task { await engine.loadSourceApps() }
+                    } label: {
+                        Text("ソースを再読み込み")
+                    }
+                    .font(.footnote)
                 }
 
                 section(title: "リフレッシュ",
@@ -126,8 +166,8 @@ struct AppNextSignView: View {
                             wrappingText(engine.statusText)
                         }
                     }
-                    ForEach(Array(engine.logLines.suffix(40).enumerated()), id: \.offset) { _, line in
-                        Text(line)
+                    ForEach(Array(engine.logLines.suffix(40))) { entry in
+                        Text(entry.text)
                             .font(.system(.footnote, design: .monospaced))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +178,8 @@ struct AppNextSignView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
         }
-        .navigationTitle("署名・インストール")
+        .navigationTitle("AppNextストア（署名・インストール）")
+        .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
         .fileImporter(
             isPresented: $showIPAImporter,
             allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data],
@@ -162,6 +203,12 @@ struct AppNextSignView: View {
                 Task { await engine.importCertificateFiles(at: urls) }
             }
         }
+        .alert("証明書がありません", isPresented: $engine.showCertImportPrompt) {
+            Button("証明書をインポート") { showCertImporter = true }
+            Button("閉じる", role: .cancel) {}
+        } message: {
+            Text("既存の証明書（.p12）をそのままインポートすると、署名・インストール・リフレッシュに使えます")
+        }
         .alert("証明書のパスワード", isPresented: $engine.showImportPassword) {
             SecureField("パスワード", text: $engine.importPassword)
             Button("インポート") { engine.submitImportPassword() }
@@ -179,6 +226,9 @@ struct AppNextSignView: View {
         }
         .onAppear {
             engine.refreshImportedDescription()
+            if engine.sourceApps.isEmpty {
+                Task { await engine.loadSourceApps() }
+            }
         }
     }
 
