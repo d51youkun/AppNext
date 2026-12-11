@@ -17,6 +17,7 @@ import Foundation
 import UIKit
 import AltSign
 import Minimuxer
+import MinimuxerCommon
 
 struct AppNextManagedApp: Codable, Identifiable {
     var id: String { installedBundleID }
