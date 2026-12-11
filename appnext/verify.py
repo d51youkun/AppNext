@@ -18,6 +18,35 @@ def check(label, ok, detail=''):
     print(f"{'PASS' if ok else 'FAIL'}  {label}  {detail}", flush=True)
 
 
+def macho_deps_rpaths(data):
+    """(deps, rpaths) from LC_LOAD*_DYLIB / LC_RPATH of the arm64 slice."""
+    base = 0
+    if data[:4] == b'\xca\xfe\xba\xbe':  # fat
+        n = struct.unpack('>I', data[4:8])[0]
+        off = 8
+        for _ in range(n):
+            cpu, _sub, offset, _size, _align = struct.unpack(
+                '>IIIII', data[off:off + 20])
+            off += 20
+            if cpu == 0x0100000c:  # arm64
+                base = offset
+                break
+    if data[base:base + 4] != b'\xcf\xfa\xed\xfe':
+        return [], []
+    ncmds = struct.unpack('<I', data[base + 16:base + 20])[0]
+    deps, rpaths = [], []
+    off = base + 32
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack('<II', data[off:off + 8])
+        if cmd in (0xc, 0x80000018, 0x8000001f, 0x8000001c):
+            stroff = struct.unpack('<I', data[off + 8:off + 12])[0]
+            end = data.index(b'\x00', off + stroff)
+            val = data[off + stroff:end].decode('utf-8', 'replace')
+            (rpaths if cmd == 0x8000001c else deps).append(val)
+        off += cmdsize
+    return deps, rpaths
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ipa', required=True)
@@ -94,6 +123,79 @@ def main():
     check('CFBundleExecutable matches real file (all bundles)',
           exe_bundles > 0 and not exe_mismatch,
           f'{exe_bundles} bundles; ' + '; '.join(exe_mismatch[:3]))
+
+    # Every @rpath dependency of a host-side binary must resolve
+    # inside the bundle. Regression (1.2.3/1.2.4 launch crash):
+    # LiveContainerSwiftUI linked @rpath/OpenSSL.framework/OpenSSL
+    # but it was only present nested inside SideStoreApp.framework,
+    # outside the host framework's rpaths, so dyld aborted at launch.
+    # Guest bundles resolve against their own container; excluded.
+    host_binaries = ['LiveContainer']
+    for rel in names:
+        if not rel.startswith(app + 'Frameworks/'):
+            continue
+        rest = rel[len(app + 'Frameworks/'):]
+        parts = rest.split('/')
+        if len(parts) == 1 and parts[0].endswith('.dylib'):
+            host_binaries.append('Frameworks/' + rest)
+        elif len(parts) == 2 and parts[0].endswith('.framework') and \
+                parts[0] not in ('SideStoreApp.framework',
+                                 'StikDebugApp.framework') and \
+                parts[1] == 'Info.plist':
+            try:
+                exe = plistlib.loads(z.read(rel)).get(
+                    'CFBundleExecutable')
+            except Exception:
+                exe = None
+            if exe:
+                host_binaries.append(f'Frameworks/{parts[0]}/{exe}')
+    for rel in names:
+        if not rel.startswith(app + 'PlugIns/'):
+            continue
+        parts = rel[len(app + 'PlugIns/'):].split('/')
+        if len(parts) == 2 and parts[0].endswith('.appex') and \
+                parts[0] != 'LiveWidgetExtension.appex' and \
+                parts[1] == 'Info.plist':
+            try:
+                exe = plistlib.loads(z.read(rel)).get(
+                    'CFBundleExecutable')
+            except Exception:
+                exe = None
+            if exe:
+                host_binaries.append(f'PlugIns/{parts[0]}/{exe}')
+    dep_missing = []
+    for rel in host_binaries:
+        if not exists(rel):
+            continue
+        deps, rpaths = macho_deps_rpaths(blob(rel))
+        for dep in deps:
+            if not dep.startswith('@rpath/'):
+                continue
+            dep_rel = dep[len('@rpath/'):]
+            if dep_rel.startswith('libswift') and \
+                    '/usr/lib/swift' in rpaths:
+                continue  # system Swift runtime
+            found = False
+            for rpath in rpaths:
+                # @executable_path is the app dir for host binaries
+                # but the appex dir in appex rpaths; try both.
+                for exec_base in ('', os.path.dirname(rel)):
+                    cand = rpath.replace('@executable_path', exec_base)
+                    cand = cand.replace(
+                        '@loader_path', os.path.dirname(rel))
+                    full = os.path.normpath(
+                        os.path.join(cand, dep_rel)).lstrip('/')
+                    if exists(full):
+                        found = True
+                        break
+                if found:
+                    break
+            if not found:
+                dep_missing.append(f'{rel} -> {dep}')
+    check('@rpath deps of host binaries resolve in bundle',
+          not dep_missing, '; '.join(dep_missing[:3]))
+    check('OpenSSL.framework embedded at host level',
+          exists('Frameworks/OpenSSL.framework/OpenSSL'))
 
     ja = plist('ja.lproj/Localizable.strings')
     en = plist('en.lproj/Localizable.strings')
