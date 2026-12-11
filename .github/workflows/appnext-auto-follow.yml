@@ -100,18 +100,30 @@ jobs:
           git clone --depth 1 --branch develop --recurse-submodules --shallow-submodules https://github.com/SideStore/AltSign upstream/Dependencies/AltSign
           git -C upstream/Dependencies/AltSign rev-parse HEAD
           python3 - <<'PYEOF'
-          import pathlib
+          import pathlib, re
           p = pathlib.Path('upstream/Dependencies/AltSign/Package.swift')
           s = p.read_text()
-          s = s.replace('name: "OpenSSL",\n            targets: ["OpenSSL"]',
-                        'name: "AltSignOpenSSL",\n            targets: ["AltSignOpenSSL"]')
-          s = s.replace('name: "OpenSSL",\n            url:',
-                        'name: "AltSignOpenSSL",\n            url:')
+          # Drop AltSign's own OpenSSL product/binary target and use
+          # RemotePairingKit's OpenSSL (already in the graph via
+          # minimuxer) so only one OpenSSL.framework is produced.
+          s = s.replace("""        .library(
+              name: "OpenSSL",
+              targets: ["OpenSSL"]
+          )
+  """, "")
+          s = re.sub(r"        \.binaryTarget\(\n            name: \"OpenSSL\",.*?\n        \),\n", "", s, flags=re.S)
+          anchor = "    ],\n\n\n    targets: ["
+          assert anchor in s
+          s = s.replace(anchor, """    ],
+      dependencies: [
+          .package(url: "https://github.com/mahee96/RemotePairingKit.git", branch: "main")
+      ],
+      targets: [""")
           s = s.replace('dependencies: ["NativeBridge", "OpenSSL"]',
-                        'dependencies: ["NativeBridge", "AltSignOpenSSL"]')
-          assert s.count('AltSignOpenSSL') >= 3, s
+                        'dependencies: ["NativeBridge", .product(name: "OpenSSL", package: "RemotePairingKit")]')
+          assert 'RemotePairingKit' in s and 'krzyzanowskim' not in s, s[:2000]
           p.write_text(s)
-          print('AltSign OpenSSL target renamed to AltSignOpenSSL')
+          print('AltSign now uses RemotePairingKit OpenSSL')
           PYEOF
 
       - name: Apply AppNext transform (asserted; fails on upstream drift)
