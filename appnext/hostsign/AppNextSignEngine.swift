@@ -73,6 +73,8 @@ final class AppNextSignEngine: ObservableObject {
     @Published var showCertImportPrompt = false
     @Published var sourceApps: [AppNextSourceApp] = []
     @Published var sourceDescription = ""
+    @Published var jitlessDescription = ""
+    @Published var pairingDescription = ""
     @Published var appleID: String = UserDefaults.standard.string(forKey: "AppNextSignAppleID") ?? ""
     @Published var teamDescription = ""
     @Published var certificateDescription = ""
@@ -444,11 +446,8 @@ final class AppNextSignEngine: ObservableObject {
         certificateDescription = "証明書: \(cert.serialNumber)"
         log("証明書を保存しました: \(cert.serialNumber)")
         try exportCertificate(cert)
-        // Also feed the host's JIT-less signer slots.
-        if let defaults = UserDefaults(suiteName: "group.com.rileytestut.AltStore") {
-            defaults.set(p12, forKey: "LCCertificateData")
-            defaults.set("", forKey: "LCCertificatePassword")
-        }
+        // Also place it where the host's JIT-less signer reads it.
+        placeCertificateForJITLess(cert)
     }
 
     private func exportCertificate(_ cert: ALTCertificate) throws {
@@ -611,6 +610,8 @@ final class AppNextSignEngine: ObservableObject {
         keychainWrite("importedCertP12", p12)
         keychainWrite("importedCertSerial", cert.serialNumber.data(using: .utf8))
         log("証明書を取り込みました: \(originalName) / シリアル \(cert.serialNumber)")
+        // One tap: importing also places it for JIT-less mode.
+        placeCertificateForJITLess(cert)
     }
 
     func submitImportPassword() {
@@ -808,6 +809,156 @@ final class AppNextSignEngine: ObservableObject {
         }
         if pattern == "*" { return true }
         return false
+    }
+
+    // MARK: - JIT-less certificate placement
+
+    /// Place a certificate where the host's JIT-less mode reads it
+    /// (LCUtils.certificateData / LCSharedUtils.certificatePassword,
+    /// i.e. the real app-group defaults), so the JIT-less diagnose
+    /// screen detects it and guest signing uses it.
+    func placeCertificateForJITLess(_ cert: ALTCertificate) {
+        guard let p12 = try? cert.encryptedP12Data(password: "") else { return }
+        let defaults = LCUtils.appGroupUserDefault
+        defaults.set(p12, forKey: "LCCertificateData")
+        defaults.set("", forKey: "LCCertificatePassword")
+        defaults.set(Date(), forKey: "LCCertificateUpdateDate")
+        UserDefaults.standard.set("", forKey: "LCCertificatePassword")
+        if let legacy = UserDefaults(suiteName: "group.com.rileytestut.AltStore") {
+            legacy.set(p12, forKey: "LCCertificateData")
+            legacy.set("", forKey: "LCCertificatePassword")
+        }
+        log("JITレスに配置しました: \(cert.serialNumber)")
+        refreshJITLessDescription()
+    }
+
+    func placeCurrentCertificateForJITLess() {
+        if let certificate {
+            placeCertificateForJITLess(certificate)
+        } else if let first = allImportedCertificates().first {
+            placeCertificateForJITLess(first.0)
+        } else {
+            log("配置できる証明書がありません。先に証明書をインポートしてください")
+            showCertImportPrompt = true
+        }
+    }
+
+    func refreshJITLessDescription() {
+        let dataFound = LCUtils.certificateData() != nil
+        let passwordFound = LCSharedUtils.certificatePassword() != nil
+        jitlessDescription = (dataFound && passwordFound)
+            ? "JITレス証明書: 配置済み（診断で検出されます）"
+            : "JITレス証明書: 未配置"
+    }
+
+    // MARK: - Pairing file import / export
+
+    var pairingDirectory: URL {
+        let dir = documentsURL.appendingPathComponent("ペアリングファイル", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func validPairingData(_ data: Data) -> Bool {
+        guard let plist = try? PropertyListSerialization.propertyList(
+            from: data, options: [], format: nil) as? [String: Any] else { return false }
+        return plist["UDID"] != nil || plist["private_key"] != nil
+    }
+
+    private func currentPairing() -> (data: Data, name: String)? {
+        var best: (Data, String, Date)?
+        if let files = try? FileManager.default.contentsOfDirectory(
+            at: pairingDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            for file in files where file.pathExtension.lowercased() == "plist" {
+                guard let data = try? Data(contentsOf: file), validPairingData(data) else { continue }
+                let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate ?? .distantPast
+                if best == nil || date > best!.2 {
+                    best = (data, file.lastPathComponent, date)
+                }
+            }
+        }
+        if let best { return (best.0, best.1) }
+        // Fall back to the store's keychain slot (what StikDebug /
+        // the builtin store already paired with).
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.rileytestut.AltStore.Local",
+            kSecAttrAccount as String: "devicePairingFile",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data, validPairingData(data) {
+            return (data, "devicePairingFile")
+        }
+        return nil
+    }
+
+    func refreshPairingDescription() {
+        _ = pairingDirectory
+        _ = certificateDirectory
+        if let current = currentPairing() {
+            pairingDescription = "ペアリングファイル: あります（\(current.name)）"
+        } else {
+            pairingDescription = "ペアリングファイル: ありません。「ペアリングファイルを選んで配置」から置けます"
+        }
+    }
+
+    func importPairingFile(at pickedURL: URL) {
+        let scoped = pickedURL.startAccessingSecurityScopedResource()
+        defer { if scoped { pickedURL.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: pickedURL)
+            guard validPairingData(data) else {
+                throw AppNextSignError.message("ペアリングファイルとして読めませんでした（UDID / private_key がありません）")
+            }
+            var name = pickedURL.lastPathComponent
+            if (name as NSString).pathExtension.lowercased() != "plist" {
+                name = (name as NSString).deletingPathExtension + ".plist"
+            }
+            let dest = pairingDirectory.appendingPathComponent(name)
+            try data.write(to: dest, options: .atomic)
+            // Pin it so the builtin store seeding uses exactly this
+            // file, and write the store keychain slot right away so
+            // both the host and the store recognize it immediately.
+            LCUtils.appGroupUserDefault.set(name, forKey: "ACPPairingFilePinnedName")
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.rileytestut.AltStore.Local",
+                kSecAttrAccount as String: "devicePairingFile",
+            ]
+            SecItemDelete(query as CFDictionary)
+            var add = query
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            SecItemAdd(add as CFDictionary, nil)
+            minimuxerStarted = false
+            log("ペアリングファイルを配置しました: \(name)（本体・内蔵ストア共通）")
+        } catch {
+            log("失敗: \(error.localizedDescription)")
+        }
+        refreshPairingDescription()
+    }
+
+    /// Write the current pairing file into the shared folder and
+    /// return it for the share sheet (StikDebug-style export).
+    func exportPairingFile() -> URL? {
+        guard let current = currentPairing() else {
+            log("取り出せるペアリングファイルがありません。先に配置するか、内蔵ストア／StikDebugでペアリングしてください")
+            return nil
+        }
+        let dest = pairingDirectory.appendingPathComponent("AppNext-pairing.plist")
+        do {
+            try current.data.write(to: dest, options: .atomic)
+            log("ペアリングファイルを取り出しました: ペアリングファイル/AppNext-pairing.plist")
+            refreshPairingDescription()
+            return dest
+        } catch {
+            log("失敗: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     // MARK: - minimuxer (device install)
