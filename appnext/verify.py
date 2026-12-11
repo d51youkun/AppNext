@@ -252,6 +252,8 @@ def main():
           '証明書'.encode('utf-8') in support or
           '証明書'.encode('utf-16-le') in support)
     check('no store color hook', b'hook_colorNamed' not in support)
+    check('layout insets hook trace',
+          b'hook_setContentInsets' in support)
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
                  'LiveContainerSwiftUI')
