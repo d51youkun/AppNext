@@ -229,7 +229,7 @@ index 8541a3a..b68b884 100644
  }
  
  + (NSBundle*)hook_activeBundle {
-@@ -96,11 +104,110 @@ static id SSSceneObserver;
+@@ -96,11 +104,114 @@ static id SSSceneObserver;
  
  @end
  
@@ -284,7 +284,11 @@ index 8541a3a..b68b884 100644
 +// width becomes NaN, the inset becomes NaN, and iOS 27's
 +// compositional layout throws "group cannot fit even a single
 +// item". Sanitize non-finite insets at the setter so the layout
-+// degrades to left-aligned instead of throwing. This is not
++// degrades to left-aligned instead of throwing. The hook lives
++// on NSCollectionLayoutItem (which defines setContentInsets: and
++// is NSCollectionLayoutGroup's superclass): swizzling through
++// Group would exchange the IMP on Item itself and plain items
++// would crash with unrecognized hook_setContentInsets:. This is not
 +// induced by our hooks (it reproduces from the data alone); the
 +// store's colors/UI are otherwise left stock.
 +static NSDirectionalEdgeInsets SSSanitizedContentInsets(NSDirectionalEdgeInsets insets) {
@@ -295,7 +299,7 @@ index 8541a3a..b68b884 100644
 +    return insets;
 +}
 +
-+@implementation NSCollectionLayoutGroup(SideStoreHooksLayout)
++@implementation NSCollectionLayoutItem(SideStoreHooksLayout)
 +
 +- (void)hook_setContentInsets:(NSDirectionalEdgeInsets)insets {
 +    [self hook_setContentInsets:SSSanitizedContentInsets(insets)];
@@ -341,7 +345,7 @@ index 8541a3a..b68b884 100644
      });
      return sourceURL;
  }
-@@ -153,7 +263,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -153,7 +267,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
      uname(&systemInfo);
      
      bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
@@ -350,7 +354,7 @@ index 8541a3a..b68b884 100644
  
      UILabel* versionLabel = [UILabel new];
      versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-@@ -196,13 +306,254 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -196,13 +310,254 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
  }
  
  
@@ -600,7 +604,7 @@ index 8541a3a..b68b884 100644
      swizzleClassMethod(NSBundle.class, @selector(baseAltStoreAppGroupID), @selector(hook_baseAltStoreAppGroupID));
 +    swizzle(NSFileManager.class, @selector(containerURLForSecurityApplicationGroupIdentifier:), @selector(hook_containerURLForSecurityApplicationGroupIdentifier:));
 +    swizzle(NSBundle.class, @selector(localizedStringForKey:value:table:), @selector(hook_localizedStringForKey:value:table:));
-+    swizzle(NSCollectionLayoutGroup.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
++    swizzle(NSCollectionLayoutItem.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
 +    swizzle(NSCollectionLayoutSection.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
      
      // replace altStoreSourceURL
