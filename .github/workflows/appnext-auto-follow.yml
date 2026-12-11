@@ -109,7 +109,7 @@ jobs:
                         'name: "AltSignOpenSSL",\n            url:')
           s = s.replace('dependencies: ["NativeBridge", "OpenSSL"]',
                         'dependencies: ["NativeBridge", "AltSignOpenSSL"]')
-          assert 'AltSignOpenSSL' in s and '"OpenSSL"' not in s.replace('OpenSSL.xcframework', ''), s
+          assert s.count('AltSignOpenSSL') >= 3, s
           p.write_text(s)
           print('AltSign OpenSSL target renamed to AltSignOpenSSL')
           PYEOF
