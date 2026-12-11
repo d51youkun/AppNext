@@ -487,6 +487,137 @@ def step_stikdebug(app, stikdebug_app, dylibify, ldid, lcappinfo):
     log(f'  StikDebug bundled (host references rebranded in {n} files)')
 
 
+# ------------------------------------------------------- Mach-O dep audit
+def macho_deps_rpaths(data):
+    """(deps, rpaths) from LC_LOAD*_DYLIB / LC_RPATH of the arm64 slice."""
+    base = 0
+    if data[:4] == b'\xca\xfe\xba\xbe':  # fat
+        n = struct.unpack('>I', data[4:8])[0]
+        off = 8
+        for _ in range(n):
+            cpu, _sub, offset, _size, _align = struct.unpack(
+                '>IIIII', data[off:off + 20])
+            off += 20
+            if cpu == 0x0100000c:  # arm64
+                base = offset
+                break
+    if data[base:base + 4] != b'\xcf\xfa\xed\xfe':
+        return [], []
+    ncmds = struct.unpack('<I', data[base + 16:base + 20])[0]
+    deps, rpaths = [], []
+    off = base + 32
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack('<II', data[off:off + 8])
+        if cmd in (0xc, 0x80000018, 0x8000001f, 0x8000001c):
+            stroff = struct.unpack('<I', data[off + 8:off + 12])[0]
+            end = data.index(b'\x00', off + stroff)
+            val = data[off + stroff:end].decode('utf-8', 'replace')
+            (rpaths if cmd == 0x8000001c else deps).append(val)
+        off += cmdsize
+    return deps, rpaths
+
+
+def assert_host_deps_resolvable(app):
+    """Every @rpath dependency of a host-side binary must resolve
+    inside the app bundle. Regression (1.2.3/1.2.4 launch crash):
+    LiveContainerSwiftUI linked @rpath/OpenSSL.framework/OpenSSL
+    (RemotePairingKit product, via hostsign) but the framework was
+    only present nested inside SideStoreApp.framework, outside every
+    rpath of the host UI framework, so dyld aborted at launch with
+    'Library not loaded'. Guest bundles (SideStoreApp, StikDebug,
+    widget) resolve against their own container and are excluded.
+    """
+    binaries = [os.path.join(app, 'LiveContainer')]
+    fw_dir = os.path.join(app, 'Frameworks')
+    for name in sorted(os.listdir(fw_dir)):
+        full = os.path.join(fw_dir, name)
+        if name.endswith('.dylib'):
+            binaries.append(full)
+        elif name.endswith('.framework') and \
+                name not in ('SideStoreApp.framework',
+                             'StikDebugApp.framework'):
+            info_p = os.path.join(full, 'Info.plist')
+            if os.path.exists(info_p):
+                exe = load_plist(info_p).get('CFBundleExecutable')
+                if exe:
+                    binaries.append(os.path.join(full, exe))
+    plugins = os.path.join(app, 'PlugIns')
+    if os.path.isdir(plugins):
+        for name in sorted(os.listdir(plugins)):
+            if not name.endswith('.appex') or \
+                    name == 'LiveWidgetExtension.appex':
+                continue
+            info_p = os.path.join(plugins, name, 'Info.plist')
+            if os.path.exists(info_p):
+                exe = load_plist(info_p).get('CFBundleExecutable')
+                if exe:
+                    binaries.append(os.path.join(plugins, name, exe))
+    missing = []
+    for binary in binaries:
+        if not os.path.isfile(binary):
+            continue
+        deps, rpaths = macho_deps_rpaths(open(binary, 'rb').read())
+        for dep in deps:
+            if not dep.startswith('@rpath/'):
+                continue
+            rel = dep[len('@rpath/'):]
+            if rel.startswith('libswift') and '/usr/lib/swift' in rpaths:
+                continue  # system Swift runtime
+            found = False
+            for rpath in rpaths:
+                # @executable_path is the app dir for host binaries
+                # but the appex dir in appex rpaths; try both.
+                for exec_base in (app, os.path.dirname(binary)):
+                    cand = rpath.replace('@executable_path', exec_base)
+                    cand = cand.replace('@loader_path',
+                                        os.path.dirname(binary))
+                    if os.path.isfile(os.path.normpath(
+                            os.path.join(cand, rel))):
+                        found = True
+                        break
+                if found:
+                    break
+            if not found:
+                missing.append(
+                    f'{os.path.relpath(binary, app)} -> {dep} '
+                    f'(rpaths={rpaths})')
+    if missing:
+        fail('unresolvable @rpath dependencies (dyld would abort at '
+             'launch): ' + '; '.join(missing))
+    log(f'  dep audit: @rpath deps of {len(binaries)} host binaries '
+        'all resolve inside the bundle')
+
+
+def step_openssl(app, ldid):
+    """Embed OpenSSL.framework at the host Frameworks/ level.
+
+    LiveContainerSwiftUI links @rpath/OpenSSL.framework/OpenSSL
+    (hostsign: AltSign/minimuxer via RemotePairingKit). SwiftPM does
+    not embed that dynamic product into the app when it is linked
+    from a framework target, and the only copy in the bundle was the
+    one nested inside SideStoreApp.framework -- outside the host
+    framework's rpaths -- so 1.2.3/1.2.4 crashed at launch with
+    'Library not loaded: @rpath/OpenSSL.framework/OpenSSL'. Copy the
+    store's bundled OpenSSL (3.3.3; all 207 symbols the host UI
+    imports are present) to Frameworks/ and ad-hoc sign it.
+    """
+    dst = os.path.join(app, 'Frameworks', 'OpenSSL.framework')
+    if os.path.isdir(dst):
+        log('  OpenSSL.framework already embedded at host level')
+        return
+    src = os.path.join(app, 'Frameworks', 'SideStoreApp.framework',
+                       'Frameworks', 'OpenSSL.framework')
+    if not os.path.isdir(src):
+        fail(f'bundled OpenSSL.framework not found at {src}')
+    shutil.copytree(src, dst, symlinks=True)
+    exe = os.path.join(dst, 'OpenSSL')
+    os.chmod(exe, 0o755)
+    subprocess.run([ldid, '-S', exe], check=True)
+    regenerate_cr_generic(dst, 'OpenSSL framework')
+    log('  OpenSSL.framework embedded at host Frameworks/ level '
+        '(copied from store bundle, ad-hoc signed)')
+
+
 def step_sign_host(app, ldid, work):
     exe = os.path.join(app, 'LiveContainer')
     ent = os.path.join(work, 'host-ent.xml')
@@ -553,6 +684,8 @@ def main():
                             args.widget_ent)
     step_stikdebug(app, args.stikdebug_app, args.dylibify, args.ldid,
                    args.lcappinfo)
+    step_openssl(app, args.ldid)
+    assert_host_deps_resolvable(app)
     step_sign_host(app, args.ldid, args.work)
     regenerate_host_cr(app)
     step_zip(build_root, args.out)
