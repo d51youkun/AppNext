@@ -11,6 +11,11 @@ Modifications:
     AppNext source only (redirect hook), display-string rebrand
     hook, Discover-tab compositional-layout NaN-inset sanitize hook.
     The store's colors/UI are intentionally left stock.
+  - appnext/hostsign/: host-side Apple ID login, certificate
+    extraction, IPA install and refresh (AltSign + minimuxer
+    SwiftPM dependencies pinned by revision), linked from Settings
+    as 「署名・インストール」. Imported E-Sign packages sign with
+    their bundled profile.
   - appnext/patches/appnext-cert.patch: certificate import/export
     for the builtin AltStore via the Documents 証明書 folder
     (.zip package / .p12 / .mobileprovision, password .txt), writing
@@ -153,6 +158,111 @@ def step_patch(tree, patch_path, cert_patch_path):
     if 'hook_colorNamed' in hooks:
         fail('store color hook present; store UI must stay stock')
     log('  patch applied; hooks verified, no store color hook')
+
+
+# Pinned SwiftPM dependencies for the host-side signing engine.
+# Revision pins are required because AltSign uses unsafeFlags.
+HOSTSIGN_PACKAGES = [
+    # (package name, repo URL, revision, product name)
+    ('AltSign', 'https://github.com/SideStore/AltSign',
+     '35b68f1aafaa038fd012b11d5acb71e6394c9c25', 'AltSign-Static'),
+    ('minimuxer', 'https://github.com/SideStore/minimuxer',
+     'f7799c48a95a09ec4c94a8df58b0a55e0d8bb2bb', 'Minimuxer'),
+]
+
+
+def step_hostsign(tree, hostsign_dir):
+    if not hostsign_dir:
+        fail('--hostsign is required')
+    dest = os.path.join(tree, 'LiveContainerSwiftUI', 'AppNextSign')
+    os.makedirs(dest, exist_ok=True)
+    copied = 0
+    for name in sorted(os.listdir(hostsign_dir)):
+        if name.endswith('.swift'):
+            shutil.copyfile(os.path.join(hostsign_dir, name),
+                            os.path.join(dest, name))
+            copied += 1
+    if copied < 2:
+        fail(f'hostsign sources missing in {hostsign_dir}')
+    log(f'  hostsign: {copied} Swift files installed')
+
+    # Settings entry point, right after the JIT-less section.
+    settings = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                            'Settings', 'LCSettingsView.swift')
+    anchor = """                    } header: {
+                        Text("lc.settings.jitLess".loc)
+                    } footer: {
+                        Text("lc.settings.jitLessDesc".loc)
+                    }
+                }"""
+    insertion = anchor + """
+                Section {
+                    NavigationLink {
+                        AppNextSignView()
+                    } label: {
+                        Text("署名・インストール")
+                    }
+                } header: {
+                    Text("AppNext")
+                } footer: {
+                    Text("Apple IDログイン、証明書の取り出し、IPAインストール、リフレッシュを本体側で行います。")
+                }"""
+    replace_in_file(settings, [(anchor, insertion, 1)],
+                    'settings hostsign link')
+
+    # SwiftPM dependencies on the LiveContainerSwiftUI target.
+    pbx_path = os.path.join(tree, 'LiveContainer.xcodeproj',
+                            'project.pbxproj')
+    pbx = open(pbx_path, encoding='utf-8').read()
+    ref_entries = ''
+    product_entries = ''
+    product_refs = ''
+    for i, (name, url, revision, product) in enumerate(HOSTSIGN_PACKAGES):
+        ref_id = f'AA{i:02d}' + '0' * 19 + '1'
+        prod_id = f'AA{i:02d}' + '0' * 19 + '2'
+        if name in pbx:
+            fail(f'pbxproj already mentions {name}; upstream drift?')
+        ref_entries += (
+            f'\t\t{ref_id} /* XCRemoteSwiftPackageReference "{name}" */ = {{\n'
+            f'\t\t\tisa = XCRemoteSwiftPackageReference;\n'
+            f'\t\t\trepositoryURL = "{url}";\n'
+            f'\t\t\trequirement = {{\n'
+            f'\t\t\t\tkind = revision;\n'
+            f'\t\t\t\trevision = {revision};\n'
+            f'\t\t\t}};\n'
+            f'\t\t}};\n')
+        product_entries += (
+            f'\t\t{prod_id} /* {product} */ = {{\n'
+            f'\t\t\tisa = XCSwiftPackageProductDependency;\n'
+            f'\t\t\tpackage = {ref_id} /* XCRemoteSwiftPackageReference "{name}" */;\n'
+            f'\t\t\tproductName = {product};\n'
+            f'\t\t}};\n')
+        product_refs += f'\t\t\t\t{prod_id} /* {product} */,\n'
+
+    def insert_once(text, anchor, addition, label):
+        if text.count(anchor) != 1:
+            fail(f'pbxproj anchor {label} count {text.count(anchor)} != 1')
+        return text.replace(anchor, addition + anchor)
+
+    pbx = insert_once(pbx, '/* End XCRemoteSwiftPackageReference section */',
+                      ref_entries, 'package references')
+    pbx = insert_once(pbx, '/* End XCSwiftPackageProductDependency section */',
+                      product_entries, 'product dependencies')
+    # Project-level packageReferences list.
+    pbx = insert_once(
+        pbx,
+        '\t\t\t\t17FCB2D02F1B26B90070E560 /* XCRemoteSwiftPackageReference "swift-asn1" */,\n\t\t\t);',
+        ''.join(
+            f"\t\t\t\tAA{i:02d}" + '0' * 19 + f'1 /* XCRemoteSwiftPackageReference "{name}" */,\n'
+            for i, (name, _u, _r, _p) in enumerate(HOSTSIGN_PACKAGES)),
+        'project packageReferences')
+    # LiveContainerSwiftUI target product dependencies.
+    pbx = insert_once(
+        pbx,
+        '\t\t\t\t17FCB2D12F1B26B90070E560 /* SwiftASN1 */,\n\t\t\t);',
+        product_refs, 'target packageProductDependencies')
+    open(pbx_path, 'w', encoding='utf-8').write(pbx)
+    log('  hostsign: AltSign + minimuxer SwiftPM deps pinned by revision')
 
 
 def step_xcstrings(tree):
@@ -338,9 +448,11 @@ def main():
     ap.add_argument('--assets', required=True, help='appnext/assets dir')
     ap.add_argument('--patch', required=True)
     ap.add_argument('--cert-patch', required=True)
+    ap.add_argument('--hostsign', required=True)
     ap.add_argument('--version', required=True)
     args = ap.parse_args()
     step_patch(args.tree, args.patch, args.cert_patch)
+    step_hostsign(args.tree, args.hostsign)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
     step_host_plist_and_settings(args.tree)
