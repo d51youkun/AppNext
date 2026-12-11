@@ -160,8 +160,10 @@ def step_patch(tree, patch_path, cert_patch_path):
     log('  patch applied; hooks verified, no store color hook')
 
 
-# Pinned SwiftPM dependencies for the host-side signing engine.
-# Revision pins are required because AltSign uses unsafeFlags.
+# SwiftPM dependencies for the host-side signing engine. Branch
+# requirements: AltSign uses unsafeFlags (version requirements are
+# rejected) and minimuxer depends on local packages (revision
+# requirements are rejected), so both track their develop branch.
 HOSTSIGN_PACKAGES = [
     # (package name, repo URL, revision, product name)
     ('AltSign', 'https://github.com/SideStore/AltSign',
@@ -227,8 +229,8 @@ def step_hostsign(tree, hostsign_dir):
             f'\t\t\tisa = XCRemoteSwiftPackageReference;\n'
             f'\t\t\trepositoryURL = "{url}";\n'
             f'\t\t\trequirement = {{\n'
-            f'\t\t\t\tkind = revision;\n'
-            f'\t\t\t\trevision = {revision};\n'
+            f'\t\t\t\tbranch = develop;\n'
+            f'\t\t\t\tkind = branch;\n'
             f'\t\t\t}};\n'
             f'\t\t}};\n')
         product_entries += (
@@ -262,7 +264,7 @@ def step_hostsign(tree, hostsign_dir):
         '\t\t\t\t17FCB2D12F1B26B90070E560 /* SwiftASN1 */,\n\t\t\t);',
         product_refs, 'target packageProductDependencies')
     open(pbx_path, 'w', encoding='utf-8').write(pbx)
-    log('  hostsign: AltSign + minimuxer SwiftPM deps pinned by revision')
+    log('  hostsign: AltSign + minimuxer SwiftPM deps (develop branch)')
 
 
 def step_xcstrings(tree):
