@@ -119,6 +119,10 @@ jobs:
           if [ $status -ne 0 ]; then
             echo '--- xcodebuild errors (raw) ---'
             grep -E 'error:|fatal error' ../xcodebuild.log | head -50
+            grep -E 'error:|fatal error' ../xcodebuild.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            echo '--- xcodebuild log tail ---'
+            tail -60 ../xcodebuild.log
+            tail -25 ../xcodebuild.log | while IFS= read -r line; do echo "::error::TAIL $line"; done
           fi
           exit $status
 
