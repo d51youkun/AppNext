@@ -144,7 +144,7 @@ jobs:
           if [ $status -ne 0 ]; then
             echo '--- xcodebuild errors (raw) ---'
             grep -E 'error:|fatal error' ../xcodebuild.log | head -50
-            grep -E 'error:|fatal error' ../xcodebuild.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E 'AppNextSign.*error:|error: cannot|error: value of|error: type|error: invalid|error: missing|error: extra|error: ambiguous|error: no exact|error: generic|error: static|error: instance|error: initializer|error: argument|error: converting|error: call to|error: return|error: use of|error: module|error: no such|fatal error' ../xcodebuild.log | sort -u | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             echo '--- xcodebuild log tail ---'
             tail -60 ../xcodebuild.log
             { grep -A 30 'Could not resolve package dependencies' ../xcodebuild.log; grep -B 3 -A 18 'duplicate tasks' ../xcodebuild.log; } | head -45 | while IFS= read -r line; do echo "::error::TAIL $line"; done
