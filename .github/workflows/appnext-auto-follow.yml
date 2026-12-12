@@ -249,9 +249,10 @@ jobs:
           cat > release_notes.md <<EOF
           AppNext $VERSION
 
-          内蔵ストアを SideStore（Beta 内蔵版）に戻しました。
+          内蔵ストア（SideStore Beta）の Apple ID ログインを直しました。
 
-          - 内蔵ストア：SideStore Beta（${SIDESTORE_VERSION}、名前は SideStore のまま、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行います
+          - ログイン修正：初回起動時に anisette 設定を自動で整えます（On-Device Anisette を切り、リモートの SideStore (New) サーバー＋同期済み Client Info 上書き＋自動ローテーションOFF、詰まった adi.pb を1回だけリセット）。PTM/TK 401／SPIM 503／Pending ADI session (-45063) でログインできない問題への対処です
+          - 内蔵ストア：SideStore Beta（${SIDESTORE_VERSION}、デフォルト色は青、日本語表示、左上タイトルは AppNextStore）。ソース一覧から SideStore 自体のエントリを消しました。Apple ID ログインは SideStore の仕組みで行います
           - 証明書の抽出・配置：SideStore でログインすると証明書が抽出され、JITレス配置先と本体側「AppNextストア」の署名・リフレッシュに自動で使われます。本体側に既存の証明書がある場合は SideStore 側へ引き継がれるため、ログインで証明書を作り直す必要はありません。AppNext 側では証明書を失効しません（SideStore の画面で上限時の選択肢が出た場合は、既存の証明書を保持する側を選んでください）
           - 本体側「AppNextストア」：リフレッシュ／新規インストール／証明書インポート／ペアリングファイル配置・取り出し／進捗バーはそのまま使えます。証明書インポートはファイルアプリの「証明書」フォルダ（.zip / .p12 / .mobileprovision）からもできます。現在の証明書は「証明書/Exported」に書き出されます
           - ペアリングファイルは SideStore の Documents へ自動で配置され、SideStore 側でペアリングし直した場合は本体側へ戻ります
