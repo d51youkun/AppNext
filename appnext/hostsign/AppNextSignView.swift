@@ -1,7 +1,8 @@
 //
 //  AppNextSignView.swift
-//  Host-side Apple ID login / certificate extraction / certificate
+//  Host-side AppNext store: SideStore certificate sync / certificate
 //  import / IPA install / refresh, inside AppNext (LiveContainer side).
+//  Apple ID login itself happens only in the builtin SideStore.
 //
 //  Layout note: this screen used to be a SwiftUI Form. Inside the
 //  host settings NavigationView on iPad the Form rendered slightly
@@ -17,7 +18,6 @@ import UniformTypeIdentifiers
 
 struct AppNextSignView: View {
     @StateObject private var engine = AppNextSignEngine.shared
-    @State private var password = ""
     @State private var showIPAImporter = false
     @State private var showCertImporter = false
     @State private var showPairingImporter = false
@@ -31,7 +31,7 @@ struct AppNextSignView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 progressBlock
-                appleIDSection
+                sideStoreSection
                 certImportSection
                 pairingSection
                 installSection
@@ -92,10 +92,11 @@ struct AppNextSignView: View {
             AppNextShareSheet(url: item.url)
         }
         .alert("証明書がありません", isPresented: $engine.showCertImportPrompt) {
+            Button("SideStoreを開く") { LCUtils.openSideStore() }
             Button("証明書をインポート") { showCertImporter = true }
             Button("閉じる", role: .cancel) {}
         } message: {
-            Text("既存の証明書（.p12）をそのままインポートすると、署名・インストール・リフレッシュに使えます")
+            Text("SideStoreでApple IDにログインすると証明書が抽出され、自動で配置されます。既存の証明書（.p12）をそのままインポートしても使えます")
         }
         .alert("証明書のパスワード", isPresented: $engine.showImportPassword) {
             SecureField("パスワード", text: $engine.importPassword)
@@ -103,14 +104,6 @@ struct AppNextSignView: View {
             Button("キャンセル", role: .cancel) { engine.cancelImportPassword() }
         } message: {
             Text("取り込む証明書（.p12）のパスワードを入力してください")
-        }
-        .alert("2ファクタ認証", isPresented: $engine.showTwoFactor) {
-            TextField("認証コード", text: $engine.twoFactorCode)
-                .keyboardType(.numberPad)
-            Button("送信") { engine.submitTwoFactorCode() }
-            Button("キャンセル", role: .cancel) { engine.cancelTwoFactor() }
-        } message: {
-            Text("Apple IDの確認コードを入力してください")
         }
         .onAppear {
             engine.refreshImportedDescription()
@@ -143,23 +136,25 @@ struct AppNextSignView: View {
     }
 
     @ViewBuilder
-    private var appleIDSection: some View {
-        section(title: "Apple IDと証明書",
-                footer: "取り出した証明書は「証明書/Exported/AppNextSigningCertificate.p12」に書き出されます。パスワードは保存しません。証明書の上限で作成できない場合は、下の「証明書をインポート」から既存の証明書をそのまま取り込んでください（失効しなくて済みます）。") {
-            TextField("Apple ID（メールアドレス）", text: $engine.appleID)
-                .textContentType(.username)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-            SecureField("パスワード", text: $password)
-                .textContentType(.password)
+    private var sideStoreSection: some View {
+        section(title: "Apple IDと証明書（SideStore）",
+                footer: "Apple IDログインはSideStoreで行います。ログインすると証明書が抽出され、JITレス配置と本体側の署名・リフレッシュに自動で使われます。証明書は「証明書/Exported/AppNextSigningCertificate.p12」にも書き出されます。証明書の上限で作成できない場合は、下の「証明書をインポート」から既存の証明書をそのまま取り込んでください（失効しなくて済みます）。") {
             Button {
-                Task {
-                    await engine.loginAndExtractCertificate(password: password)
-                }
+                LCUtils.openSideStore()
             } label: {
-                Text("Apple IDでログインして証明書を取り出す")
+                Text("SideStoreを開いてApple IDにログイン")
             }
             .disabled(engine.busy)
+            Button {
+                engine.syncSideStoreCertificate()
+                engine.refreshJITLessDescription()
+            } label: {
+                Text("SideStoreの証明書を取り込む")
+            }
+            .disabled(engine.busy)
+            if !engine.appleID.isEmpty {
+                wrappingText("Apple ID: \(engine.appleID)")
+            }
             if !engine.teamDescription.isEmpty {
                 wrappingText("チーム: \(engine.teamDescription)")
             }
@@ -172,7 +167,7 @@ struct AppNextSignView: View {
     @ViewBuilder
     private var certImportSection: some View {
         section(title: "証明書をインポート",
-                footer: "既存の証明書（.p12）をそのまま取り込んで、署名・インストール・リフレッシュに使えます。.mobileprovision や証明書パッケージ（.zip）も一緒に選べます。取り込んだ証明書は保存され、次回起動後も使えます。プロファイルが一致するアプリは元のバンドルIDのまま署名でき、一致しない場合はApple IDでログインした状態でプロファイルを取得して署名します。") {
+                footer: "既存の証明書（.p12）をそのまま取り込んで、署名・インストール・リフレッシュに使えます。.mobileprovision や証明書パッケージ（.zip）も一緒に選べます。取り込んだ証明書は保存され、次回起動後も使えます。プロファイルが一致するアプリは元のバンドルIDのまま署名でき、一致しない場合はSideStoreでApple IDにログインした状態でプロファイルを取得して署名します。") {
             wrappingText(engine.importedDescription)
             Button {
                 showCertImporter = true
@@ -218,7 +213,7 @@ struct AppNextSignView: View {
     @ViewBuilder
     private var installSection: some View {
         section(title: "新規インストール",
-                footer: "インストールにはLocalDevVPNをオンにし、ペアリングファイルが必要です。取り込みプロファイルが一致する場合は元のバンドルIDのまま、Apple ID署名（無料チーム）の場合はバンドルIDにチームIDが付きます。") {
+                footer: "インストールにはLocalDevVPNをオンにし、ペアリングファイルが必要です。取り込みプロファイルが一致する場合は元のバンドルIDのまま、SideStoreのApple ID署名（無料チーム）の場合はバンドルIDにチームIDが付きます。") {
             Button {
                 showIPAImporter = true
             } label: {
