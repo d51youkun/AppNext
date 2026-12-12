@@ -400,6 +400,9 @@ def main():
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
           and not any('SideJITServer' in v for v in ja_values))
+    check('View App IDs japanese trace',
+          'App IDを表示'.encode('utf-8') in support
+          or 'App IDを表示'.encode('utf-16-le') in support)
     check('credits name trace',
           '夏村洋平'.encode('utf-8') in support
           or '夏村洋平'.encode('utf-16-le') in support)
