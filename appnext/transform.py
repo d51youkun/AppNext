@@ -323,6 +323,42 @@ def step_display_names(tree):
            'case .SideStore: "AppNextStore"', 1),
           ('Text("Nuke SideStore")',
            'Text("AppNextStoreをリセット")', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'Settings',
+                      'LCSettingsView.swift'),
+         [('''                    HStack {
+                        Image("GitHub")
+                        Button("LiveContainer/LiveContainer") {
+                            openGitHub()
+                        }
+                    }
+                    HStack {
+                        Image("Twitter")
+                        Button("khanhduytran0") {
+                            openTwitter()
+                        }
+                    }
+                    HStack {
+                        Image("GitHub")
+                        Button("Huge_Black") {
+                            openGitHub2()
+                        }
+                    }''',
+           '''                    HStack {
+                        Image("GitHub")
+                        Button("d51youkun/AppNext") {
+                            openGitHub()
+                        }
+                    }''', 1),
+          ('URL(string: "https://github.com/LiveContainer/LiveContainer")',
+           'URL(string: "https://github.com/d51youkun/AppNext")', 1),
+          ("""    func openGitHub2() {
+        UIApplication.shared.open(URL(string: "https://github.com/hugeBlack")!)
+    }
+    
+    func openTwitter() {
+        UIApplication.shared.open(URL(string: "https://twitter.com/khanhduytran0")!)
+    }
+""", '', 1)]),
         (os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
                       'LCUtilsExtensions.swift'),
          [('return "AltStore"', 'return "AppNextStore"', 1),
