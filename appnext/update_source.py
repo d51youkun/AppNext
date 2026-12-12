@@ -47,7 +47,7 @@ def main():
         raise SystemExit('AppNext entry not found in source')
     host.update({
         'name': 'AppNext',
-        'developerName': 'AppNext Team',
+        'developerName': '夏村洋平',
         'version': args.version,
         'versionDate': iso,
         'versionDescription': desc,
@@ -75,6 +75,9 @@ def main():
     # dropped as before.
     apps[:] = [a for a in apps
                if a.get('bundleIdentifier') == 'com.kdt.livecontainer']
+    # featuredApps must not reference apps that moved to the other
+    # source (stale KernelPlus/Kernarium IDs remained, 2026-12-12).
+    data['featuredApps'] = ['com.kdt.livecontainer']
     data['subtitle'] = 'AppNextの配布ソース'
     data['description'] = (
         'AppNext（iOSアプリコンテナ）の配布ソースです。'
