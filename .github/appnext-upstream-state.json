@@ -2,8 +2,8 @@
   "upstream_repo": "LiveContainer/LiveContainer",
   "upstream_branch": "main",
   "upstream_sha": "5e25b29094b47cce3112de078d5cf63ac363bb8d",
-  "appnext_version": "1.3.6",
+  "appnext_version": "1.3.7",
   "sidestore_version": "0.7.0-20261206.542+6c257acf",
   "sidestore_sha256": "f69c34af4075e6356852d0d2385bd7ad64c5e24c822f8dbdd1359e4325ca41f8",
-  "processed_at": "2026-12-12T08:08:20Z"
+  "processed_at": "2026-12-12T08:20:38Z"
 }
