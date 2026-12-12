@@ -800,6 +800,37 @@ def step_openssl(app, ldid):
         '(copied from store bundle, ad-hoc signed)')
 
 
+def step_jit_framework(app):
+    """Built-in StikJIT: StikJIT.framework must be embedded at the
+    host Frameworks/ level (transform.py wires the Embed phase;
+    LiveProcess weak-links it and resolves it through
+    @executable_path/../../Frameworks). The host binary itself must
+    not link it, and LiveProcess must. Fail packaging rather than
+    ship a one-tap JIT button whose helper cannot load."""
+    fw = os.path.join(app, 'Frameworks', 'StikJIT.framework')
+    for rel in ('StikJIT', 'Info.plist', 'universal.js', 'legacy.js'):
+        if not os.path.isfile(os.path.join(fw, rel)):
+            fail(f'StikJIT.framework missing {rel} '
+                 '(transform embed phase drift?)')
+    info = load_plist(os.path.join(fw, 'Info.plist'))
+    if info.get('CFBundleIdentifier') != 'com.stik.StikJIT':
+        fail(f"StikJIT bundle ID drifted: "
+             f"{info.get('CFBundleIdentifier')}")
+    host_deps, _ = macho_deps_rpaths(
+        open(os.path.join(app, 'LiveContainer'), 'rb').read())
+    if any('StikJIT' in d for d in host_deps):
+        fail('host binary links StikJIT; only LiveProcess may')
+    lp = os.path.join(app, 'PlugIns', 'LiveProcess.appex',
+                      'LiveProcess')
+    lp_deps, _ = macho_deps_rpaths(open(lp, 'rb').read())
+    if not any(d == '@rpath/StikJIT.framework/StikJIT'
+               for d in lp_deps):
+        fail(f'LiveProcess does not link StikJIT (deps={lp_deps})')
+    log(f"  StikJIT.framework embedded "
+        f"(v{info.get('CFBundleShortVersionString')}, "
+        f"weak-linked from LiveProcess only)")
+
+
 def step_sign_host(app, ldid, work):
     exe = os.path.join(app, 'LiveContainer')
     ent = os.path.join(work, 'host-ent.xml')
@@ -867,6 +898,7 @@ def main():
     step_stikdebug(app, args.stikdebug_app, args.dylibify, args.ldid,
                    args.lcappinfo)
     step_openssl(app, args.ldid)
+    step_jit_framework(app)
     assert_host_deps_resolvable(app)
     step_sign_host(app, args.ldid, args.work)
     regenerate_host_cr(app)
