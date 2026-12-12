@@ -28,9 +28,9 @@ def main():
     iso = now.strftime('%Y-%m-%dT%H:%M:%SZ')
     desc = (f'AppNext {args.version}：上流 LiveContainer '
             f'({args.upstream}) に追随した自動ビルドです。内蔵ストアは '
-            f'SideStore Beta（{args.store_version}、デフォルト色は青、'
+            f'AppNextStore（{args.store_version}、デフォルト色は青、'
             '日本語表示）。Apple ID ログインは '
-            'SideStore の仕組みで行い、抽出された証明書は JITレス配置と'
+            'AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と'
             '本体側の署名・リフレッシュに自動で使われます。'
             'ログイン時の anisette 設定（リモートサーバー＋Client Info）は'
             '初回起動時に自動で整えます。StikDebug 同梱。')
