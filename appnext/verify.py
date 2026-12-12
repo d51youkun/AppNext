@@ -396,6 +396,15 @@ def main():
     check('notification forward trace',
           b'AppNextNotificationForward.txt' in swiftui
           and 'ゲストの通知を転送'.encode() in swiftui)
+    # Guest SiriKit guard: host signature cannot carry
+    # com.apple.developer.siri on free/imported signing, so
+    # TweakLoader must contain the fail-soft guard.
+    tweakloader = (blob('Frameworks/TweakLoader.dylib')
+                   if exists('Frameworks/TweakLoader.dylib') else b'')
+    check('siri guard trace',
+          b'AppNextSiriGuard' in tweakloader
+          and b'com.apple.developer.siri' in tweakloader
+          and b'INVocabulary' in tweakloader)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
