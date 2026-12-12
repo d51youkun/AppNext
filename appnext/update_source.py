@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Update source/apps.json after an AppNext release: AppNext entry
 (version/size/URL/date/history), developerName = AppNext Team, a
-matching store-self entry (bundle com.rileytestut.AltStore) so the
-builtin store's My Apps row shows the AppNext icon and
-"AppNext Team" instead of the upstream AltStore metadata, and a
+matching store-self entry (bundle com.SideStore.SideStore, name
+SideStore) so the builtin store's My Apps row matches the bundled
+SideStore Beta, and a
 Japanese news item. Other apps are left untouched."""
 import argparse
 import datetime
@@ -19,7 +19,7 @@ def main():
     ap.add_argument('--size', required=True, type=int)
     ap.add_argument('--url', required=True)
     ap.add_argument('--upstream', required=True, help='upstream short sha')
-    ap.add_argument('--store-version', default='2.3.3')
+    ap.add_argument('--store-version', required=True)
     args = ap.parse_args()
 
     data = json.load(open(args.source, encoding='utf-8'))
@@ -27,9 +27,11 @@ def main():
     iso = now.strftime('%Y-%m-%dT%H:%M:%SZ')
     desc = (f'AppNext {args.version}：上流 LiveContainer '
             f'({args.upstream}) に追随した自動ビルドです。内蔵ストアは '
-            'AltStore（色とUIは元のまま、ログインは AltStore 方式）、'
-            '日本語化・表示名とアイコンは AppNext、既定ソースは '
-            'AppNext ソースのみ、StikDebug 同梱。')
+            f'SideStore Beta（{args.store_version}、名前は SideStore のまま、'
+            'デフォルト色は青、日本語表示）。Apple ID ログインは '
+            'SideStore の仕組みで行い、抽出された証明書は JITレス配置と'
+            '本体側の署名・リフレッシュに自動で使われます。'
+            'StikDebug 同梱。')
 
     apps = data.setdefault('apps', [])
     host = next((a for a in apps
@@ -60,16 +62,20 @@ def main():
     })
     host['versions'] = versions[:10]
 
-    # Store-self entry: same version as the bundled AltStore so no
-    # update is offered for it, but icon/developer read as AppNext.
+    # Drop the AltStore-era store-self entry.
+    apps[:] = [a for a in apps
+               if a.get('bundleIdentifier') != 'com.rileytestut.AltStore']
+    # Store-self entry: same version as the bundled SideStore Beta
+    # so no update is offered for it; the name stays SideStore.
     store = next((a for a in apps if a.get('bundleIdentifier')
-                  == 'com.rileytestut.AltStore'), None)
+                  == 'com.SideStore.SideStore'), None)
     entry = {
-        'name': 'AppNext',
-        'bundleIdentifier': 'com.rileytestut.AltStore',
-        'developerName': 'AppNext Team',
-        'subtitle': 'AppNext 内蔵ストア',
-        'localizedDescription': 'AppNext に内蔵されたストアです。'
+        'name': 'SideStore',
+        'bundleIdentifier': 'com.SideStore.SideStore',
+        'developerName': 'SideStore Team',
+        'subtitle': 'AppNext 内蔵 SideStore',
+        'localizedDescription': 'AppNext に内蔵された SideStore（Beta）です。'
+                                'Apple ID ログインと証明書の抽出はここで行います。'
                                 'アップデートは AppNext 本体側で行います。',
         'version': args.store_version,
         'versionDate': iso,
