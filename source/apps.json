@@ -3,7 +3,7 @@
   "identifier": "com.d51youkun.appnext.source",
   "subtitle": "AppNextの配布ソース",
   "description": "AppNext（iOSアプリコンテナ）の配布ソースです。AppNext のアップデートはこのソース経由で配信します。その他のアプリは「洋平のアプリソース」で配布します。",
-  "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+  "iconURL": "https://appnext-mods-source.by-youhei.workers.dev/icon/appnext.png",
   "tintColor": "#007AFF",
   "apps": [
     {
@@ -16,7 +16,7 @@
       "versionDate": "2026-12-12T07:26:27Z",
       "versionDescription": "AppNext 1.3.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AppNextStore（0.7.0-20261206.542+6c257acf、デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。",
       "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.3.5/AppNext.ipa",
-      "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "iconURL": "https://appnext-mods-source.by-youhei.workers.dev/icon/appnext.png",
       "tintColor": "#007AFF",
       "size": 48717672,
       "versions": [
@@ -115,7 +115,7 @@
       "caption": "AppNext 1.3.5：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AppNextStore（0.7.0-20261206.542+6c257acf、デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。",
       "date": "2026-12-12T07:26:27Z",
       "tintColor": "#007AFF",
-      "imageURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "imageURL": "https://appnext-mods-source.by-youhei.workers.dev/icon/appnext.png",
       "appID": "com.kdt.livecontainer",
       "url": "https://github.com/d51youkun/AppNext/releases/tag/appnext-1.3.5",
       "notify": true
