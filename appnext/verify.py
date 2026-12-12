@@ -405,6 +405,17 @@ def main():
           b'AppNextSiriGuard' in tweakloader
           and b'com.apple.developer.siri' in tweakloader
           and b'INVocabulary' in tweakloader)
+    # Built-in JIT: the packaged host binary must carry
+    # get-task-allow in its (ad-hoc) signature entitlements, and
+    # the JIT UI must include the fixed detection / VPN probe
+    # (10.7.1.x tunnel range) traces.
+    host_bin = blob('LiveContainer') if exists('LiveContainer') else b''
+    check('host get-task-allow entitlement',
+          b'<key>get-task-allow</key>' in host_bin)
+    check('jit ui trace',
+          'JITを有効化'.encode() in swiftui
+          and b'10.7.1.1' in swiftui
+          and 'LocalDevVPN到達確認'.encode() in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
