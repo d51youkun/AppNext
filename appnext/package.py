@@ -400,6 +400,7 @@ NIB_JA = {
     'Installed': 'インストール済み',
     'Refresh All': 'すべてリフレッシュ',
     'App IDs': 'App ID',
+    'View App IDs': 'App IDを表示',
     'Support us': '応援する',
     'Support the team': 'チームを応援',
     'SideStore Team': '夏村洋平',
