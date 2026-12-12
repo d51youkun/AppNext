@@ -14,10 +14,33 @@ struct AppNextUpdatesView: View {
         let installedVersion: String
     }
 
+    /// This container's display name. AppNext2/3 are separate
+    /// installs of the same host (bundle IDs com.kdt.livecontainer2
+    /// / 3, possibly with a team suffix), so the source's AppNext
+    /// entry (com.kdt.livecontainer) must match them too; matching
+    /// only guest apps left AppNext2 unrecognized for updates.
+    private static var hostContainerName: String {
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        if bundleID.hasPrefix("com.kdt.livecontainer2") {
+            return "AppNext2"
+        }
+        if bundleID.hasPrefix("com.kdt.livecontainer3") {
+            return "AppNext3"
+        }
+        return "AppNext"
+    }
+
     private var updates: [UpdateItem] {
-        let installed = Dictionary(
+        var installed = Dictionary(
             DataManager.shared.model.apps.map { ($0.bundleIdentifier, $0.version) },
             uniquingKeysWith: { first, _ in first })
+        // Recognize the host family (this AppNext / AppNext2 /
+        // AppNext3 container) as the installed AppNext.
+        if installed["com.kdt.livecontainer"] == nil,
+           let hostVersion = Bundle.main
+               .infoDictionary?["CFBundleShortVersionString"] as? String {
+            installed["com.kdt.livecontainer"] = hostVersion
+        }
         var seen = Set<String>()
         var result: [UpdateItem] = []
         for item in viewModel.sources {
@@ -66,14 +89,21 @@ struct AppNextUpdatesView: View {
                             .frame(width: 52, height: 52)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.app.name).font(.headline)
+                                Text(item.app.bundleIdentifier
+                                     == "com.kdt.livecontainer"
+                                     ? Self.hostContainerName
+                                     : item.app.name).font(.headline)
                                 Text("\(item.installedVersion) → \(item.app.latestVersion?.version ?? "")")
                                     .font(.subheadline).foregroundStyle(.secondary)
                                 Text(item.sourceName)
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("更新") { install(item.app) }
+                            Button(item.app.bundleIdentifier
+                                   == "com.kdt.livecontainer"
+                                   ? "AppNextStoreで更新" : "更新") {
+                                install(item.app)
+                            }
                                 .buttonStyle(.borderedProminent)
                                 .tint(.blue)
                         }
@@ -108,6 +138,13 @@ struct AppNextUpdatesView: View {
 
     @MainActor
     private func install(_ app: AltStoreSourceApp) {
+        // The host itself (AppNext / AppNext2 / AppNext3) is
+        // updated by refreshing in the builtin AppNextStore, not
+        // by installing the IPA as a guest app.
+        if app.bundleIdentifier == "com.kdt.livecontainer" {
+            LCUtils.openSideStore()
+            return
+        }
         guard let downloadURL = app.latestVersion?.downloadURL else { return }
         withAnimation { sharedModel.selectedTab = .apps }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
