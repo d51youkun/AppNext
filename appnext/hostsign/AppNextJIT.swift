@@ -62,6 +62,9 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     @Published var resultText = ""
     @Published var forceScript = false
     @Published var preflightText = ""
+    @Published var vpnProbeText = ""
+    private var probing = false
+    private var lastProbeAt = Date.distantPast
 
     private var ext: NSExtension?
     private var listener: NSXPCListener?
@@ -77,11 +80,16 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// declared in FoundationPrivate.h (bridging header).
     static var hasGetTaskAllow: Bool {
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
-        // Intentionally not CFReleased: void* SPI return, one small
-        // leak per preflight refresh is preferable to a bad cast.
+        // The SPI returns CFTypeRef, which Swift imports as
+        // Unmanaged<CFTypeRef>; it must be taken with
+        // takeRetainedValue() (same as upstream LCTabView). Casting
+        // the Unmanaged wrapper itself to NSNumber always fails,
+        // which made this check report "missing" on every signing,
+        // including development profiles that do carry the
+        // entitlement (1.3.7 device report).
         guard let value = SecTaskCopyValueForEntitlement(
             task, "get-task-allow" as CFString, nil) else { return false }
-        return (value as? NSNumber)?.boolValue == true
+        return (value.takeRetainedValue() as? NSNumber)?.boolValue == true
     }
 
     /// CS_DEBUGGED: a debugger (StikJIT script / StikDebug) is
@@ -93,30 +101,73 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         return rc == 0 && (flags & 0x1000_0000) != 0
     }
 
-    /// Heuristic only, shown as a hint and never used as a gate:
-    /// LocalDevVPN's tunnel usually gives this device a 10.7.0.x
-    /// address. Absence does not prove the VPN is off.
-    static var vpnHintPresent: Bool {
+    /// IPv4 addresses on tunnel (utun*) interfaces. LocalDevVPN
+    /// historically used 10.7.0.x, but current versions default to
+    /// tunnel 10.7.1.1/32 + device 10.7.1.2/32, so matching only
+    /// the 10.7.0. prefix missed a connected VPN (1.3.7 device
+    /// report). Match the whole 10.7. range and any utun IPv4.
+    static func tunnelInterfaces() -> [(name: String, ip: String)] {
+        var result: [(String, String)] = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
-            return false
+            return result
         }
         defer { freeifaddrs(ifaddr) }
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let current = cursor {
             defer { cursor = current.pointee.ifa_next }
             guard let addr = current.pointee.ifa_addr,
-                  addr.pointee.sa_family == sa_family_t(AF_INET)
+                  addr.pointee.sa_family == sa_family_t(AF_INET),
+                  let namePtr = current.pointee.ifa_name
             else { continue }
+            let name = String(cString: namePtr)
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(addr, socklen_t(addr.pointee.sa_len),
-                           &host, socklen_t(host.count),
-                           nil, 0, NI_NUMERICHOST) == 0,
-               String(cString: host).hasPrefix("10.7.0.") {
-                return true
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                              &host, socklen_t(host.count),
+                              nil, 0, NI_NUMERICHOST) == 0
+            else { continue }
+            let ip = String(cString: host)
+            if name.hasPrefix("utun") || ip.hasPrefix("10.7.") {
+                result.append((name, ip))
             }
         }
-        return false
+        return result
+    }
+
+    static var vpnHintPresent: Bool {
+        !tunnelInterfaces().isEmpty
+    }
+
+    /// Short TCP connect probe, used to confirm the loopback
+    /// tunnel actually reaches this device's lockdown/usbmux
+    /// services instead of trusting interface names alone.
+    nonisolated static func tcpReachable(host: String, port: UInt16,
+                                         timeout: TimeInterval) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr(host)
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if rc == 0 { return true }
+        guard errno == EINPROGRESS else { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&pfd, 1, Int32(timeout * 1000)) > 0 else {
+            return false
+        }
+        var error: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0
+        else { return false }
+        return error == 0
     }
 
     /// RemotePairing-format pairing data (must contain private_key;
@@ -163,23 +214,76 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             lines.append("iOS: 17.4未満のため内蔵JITは使えません")
         }
         lines.append(Self.hasGetTaskAllow
-            ? "get-task-allow: あります"
-            : "get-task-allow: ありません（この署名ではJITを付けられません。"
-              + "get-task-allowを保持する署名方法で入れ直してください）")
+            ? "✅ get-task-allow: あります"
+            : "⚠️ get-task-allow: ありません。この署名ではJITを付けられません。"
+              + "内蔵AppNextStoreでApple IDログインした状態で"
+              + "リフレッシュ／再インストールしてください"
+              + "（無料Apple IDの開発プロファイルには含まれます。"
+              + "インポートした配布用証明書では付きません）")
         if let pairing = Self.remotePairingData() {
-            lines.append("ペアリングファイル: あります（\(pairing.name)）")
+            lines.append("✅ ペアリングファイル: あります（\(pairing.name)）")
         } else {
-            lines.append("ペアリングファイル: RemotePairing形式がありません。"
-                         + "上の「ペアリングファイル」から配置してください")
+            lines.append("⚠️ ペアリングファイル: RemotePairing形式がありません。"
+                         + "下の「ペアリングファイル」から配置してください")
         }
         lines.append(Self.isDebugged
-            ? "JIT: デバッガ接続中（有効な可能性が高い状態）"
+            ? "✅ JIT: デバッガ接続中（有効な可能性が高い状態）"
             : "JIT: 未接続")
-        lines.append(Self.vpnHintPresent
-            ? "LocalDevVPN: トンネルらしきアドレスを検出（参考表示）"
-            : "LocalDevVPN: 検出できませんでした（参考表示）。"
-              + "接続できない場合はLocalDevVPNをオンにしてください")
+        let tunnels = Self.tunnelInterfaces()
+        if tunnels.isEmpty {
+            lines.append("⚠️ LocalDevVPN: トンネルを検出できませんでした。"
+                         + "LocalDevVPNをオンにしてください")
+        } else {
+            let desc = tunnels.map { "\($0.name) \($0.ip)" }
+                .joined(separator: ", ")
+            lines.append("✅ LocalDevVPN: トンネル検出（\(desc)）")
+        }
+        if !vpnProbeText.isEmpty {
+            lines.append(vpnProbeText)
+        }
         preflightText = lines.joined(separator: "\n")
+        probeTunnel()
+    }
+
+    /// Confirm the loopback tunnel reaches this device by trying
+    /// a short TCP connect to the tunnel device addresses
+    /// (usbmux 27015 / lockdown 62078). Runs in the background and
+    /// updates the preflight line; never used as a hard gate,
+    /// because StikJIT's own reachability check is authoritative.
+    private func probeTunnel() {
+        guard !probing,
+              Date().timeIntervalSince(lastProbeAt) > 15 else { return }
+        probing = true
+        lastProbeAt = Date()
+        var candidates: [String] = []
+        for ip in Self.tunnelInterfaces().map({ $0.ip })
+            + ["10.7.0.1", "10.7.1.1", "10.7.1.2"]
+        where !candidates.contains(ip) {
+            candidates.append(ip)
+        }
+        Task.detached(priority: .utility) {
+            var reached: String?
+            outer: for host in candidates {
+                for port: UInt16 in [27015, 62078] {
+                    if Self.tcpReachable(host: host, port: port,
+                                         timeout: 1.2) {
+                        reached = "\(host):\(port)"
+                        break outer
+                    }
+                }
+            }
+            await MainActor.run {
+                self.probing = false
+                let text = reached.map {
+                    "✅ LocalDevVPN到達確認: OK（\($0)）"
+                } ?? "LocalDevVPN到達確認: 応答なし（参考表示。"
+                    + "LocalDevVPNとWi-Fiを確認してください）"
+                if text != self.vpnProbeText {
+                    self.vpnProbeText = text
+                    self.refreshPreflight()
+                }
+            }
+        }
     }
 
     // MARK: - Launch
@@ -193,7 +297,9 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         }
         if command == .enable, !Self.hasGetTaskAllow {
             resultText = "get-task-allow がないためJITを有効化できません。"
-                + "get-task-allowを保持する署名方法で入れ直してください"
+                + "内蔵AppNextStoreでApple IDログインした状態で"
+                + "リフレッシュ／再インストールしてください"
+                + "（無料Apple IDの開発プロファイルには含まれます）"
             return
         }
         var request: [String: Any] = [
@@ -428,22 +534,30 @@ struct AppNextJITSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("内蔵JIT（StikJIT）")
-                .font(.footnote)
-                .foregroundColor(.secondary)
+            Text("JIT有効化（内蔵StikJIT）")
+                .font(.title3)
+                .fontWeight(.bold)
             VStack(alignment: .leading, spacing: 12) {
-                if !jit.preflightText.isEmpty {
-                    Text(jit.preflightText)
-                        .font(.footnote)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(AppNextJITCoordinator.isDebugged
+                     ? "✅ JIT有効（デバッガ接続中）"
+                     : "JIT未接続")
+                    .font(.headline)
                 Button {
                     jit.run(.enable)
                 } label: {
                     Text("JITを有効化（1タップ）")
                         .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
                 .disabled(jit.running)
+                if !jit.preflightText.isEmpty {
+                    Text(jit.preflightText)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 16) {
                     Button("準備状態を確認") { jit.run(.prepare) }
                         .disabled(jit.running)
