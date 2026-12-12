@@ -61,8 +61,56 @@ private final class ProgressSink: @unchecked Sendable {
               let text = String(data: data, encoding: .utf8) else { return }
         text.withCString { callback($0) }
     }
+
+    // The universal script can spin on signal handling when the
+    // target does not answer the brk protocol: on device it emitted
+    // "Failed to extract registers: tid=null, pc=null, x16=null" and
+    // "Handling signal <n>" hundreds of thousands of times, flooding
+    // the JIT screen (2026-12-12 video). Aggregate repetitive lines
+    // here at the source, and report a loop once the register
+    // failures pass a threshold so the host can stop the helper
+    // instead of letting it spin (and never auto-retry into it).
+    private var suppressed: [String: Int] = [:]
+    private var registerFailures = 0
+    private var loopReported = false
+    private var lastSummaryAt = Date.distantPast
+
+    private func repetitionKey(_ message: String) -> String? {
+        if message.contains("Failed to extract registers") {
+            return "registers"
+        }
+        if message.hasPrefix("Handling signal") {
+            return "signal"
+        }
+        return nil
+    }
+
     func log(_ message: String) {
-        send(["type": "log", "message": message])
+        guard let key = repetitionKey(message) else {
+            send(["type": "log", "message": message])
+            return
+        }
+        let count = (suppressed[key] ?? 0) + 1
+        suppressed[key] = count
+        if key == "registers" {
+            registerFailures += 1
+            if registerFailures >= 500, !loopReported {
+                loopReported = true
+                send(["type": "loopDetected",
+                      "failures": registerFailures])
+                return
+            }
+        }
+        // First few verbatim, then a summary at most every 5s.
+        if count <= 3 {
+            send(["type": "log", "message": message])
+        } else if Date().timeIntervalSince(lastSummaryAt) > 5 {
+            lastSummaryAt = Date()
+            send(["type": "log",
+                  "message": "（繰り返しログを集約中: "
+                      + "シグナル処理 \(suppressed["signal"] ?? 0) 回、"
+                      + "レジスタ抽出失敗 \(registerFailures) 回）"])
+        }
     }
     func stage(_ name: String, fraction: Double? = nil,
                status: String? = nil) {
