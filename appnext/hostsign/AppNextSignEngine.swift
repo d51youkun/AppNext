@@ -1559,6 +1559,25 @@ final class AppNextSignEngine: ObservableObject {
                       profiles: [ALTProvisioningProfile]) async throws {
         setProgress(0.45, "署名中")
         log("署名中…")
+        // Signing entitlements come from the provisioning profile
+        // (AltSigner keeps get-task-allow from the profile), so a
+        // development profile (free Apple ID included) carries it
+        // and an imported distribution profile does not. Surface
+        // that before signing instead of failing later at JIT time.
+        for profile in profiles {
+            let value = profile.entitlements.first {
+                $0.key.description == "get-task-allow"
+            }?.value as? Bool
+            if value == true {
+                log("get-task-allow: あり（\(profile.bundleIdentifier)）")
+            } else {
+                log("注意: get-task-allow がありません"
+                    + "（\(profile.bundleIdentifier)）。"
+                    + "この署名では内蔵JITを付けられません。"
+                    + "Apple IDログイン状態でリフレッシュ／"
+                    + "再インストールすると開発プロファイルで付きます")
+            }
+        }
         let signer = ALTSigner(team: team, certificate: certificate)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             _ = signer.signApp(at: appURL, provisioningProfiles: profiles) { success, error in
