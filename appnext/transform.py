@@ -235,15 +235,21 @@ def step_hostsign(tree, hostsign_dir):
     insertion = anchor + """
                 Section {
                     NavigationLink {
-                        AppNextSignView()
+                        AppNextSignView(mode: .jit)
                     } label: {
-                        Text("AppNextストア（署名・インストール）")
+                        Text("JIT有効化")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    NavigationLink {
+                        AppNextSignView(mode: .signing)
+                    } label: {
+                        Text("署名・インストール")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 } header: {
                     Text("AppNext")
                 } footer: {
-                    Text("Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは本体側でも行えます。")
+                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。")
                         .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
@@ -260,13 +266,14 @@ def step_hostsign(tree, hostsign_dir):
                            'LCTabView.swift')
     tweaks_anchor = """            if DataManager.shared.model.multiLCStatus != 2 {
                 LCTweaksView()"""
-    updates_tab = """            if DataManager.shared.model.multiLCStatus != 2 {
-                AppNextUpdatesView()
-                    .tabItem {
-                        Label("アップデート", systemImage: "arrow.down.circle")
-                    }
-                    .tag(LCTabIdentifier.updates)
-            }
+    # Updates tab also in AppNext2/3 containers (multiLCStatus == 2):
+    # hiding it there made the second container unrecognized for
+    # update checks.
+    updates_tab = """            AppNextUpdatesView()
+                .tabItem {
+                    Label("アップデート", systemImage: "arrow.down.circle")
+                }
+                .tag(LCTabIdentifier.updates)
 """ + tweaks_anchor
     replace_in_file(tabview, [(tweaks_anchor, updates_tab, 1)],
                     'updates tab')
