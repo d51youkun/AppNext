@@ -1,5 +1,5 @@
 {
-  "name": "AppNext ソース",
+  "name": "AppNextStore",
   "identifier": "com.d51youkun.appnext.source",
   "subtitle": "AppNext・KernelPlus・Kernariumの配布ソース",
   "description": "AppNext（iOSアプリコンテナ）と、KernelPlus（iPad用ローカルAIチャット）、Kernarium（Android実行環境）の配布ソースです。各アプリは GitHub の最新 Release に追随します。AppNext のアップデートもこのソース経由で配信します。",
@@ -12,14 +12,22 @@
       "developerName": "AppNext Team",
       "subtitle": "iOSアプリを実際にインストールせずに実行できます",
       "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。LiveContainer を土台に内蔵ストアとして AltStore を同梱し、日本語化・青テーマ・新しいアイコンを適用、JITデバッガ（StikDebug）も同梱しています。\n\nバンドルIDなどの AppID は公式のまま変更していません。",
-      "version": "1.3.0",
-      "versionDate": "2026-12-12T04:42:56Z",
-      "versionDescription": "AppNext 1.3.0：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは SideStore Beta（0.7.0-20261206.542+6c257acf、名前は SideStore のまま、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。StikDebug 同梱。",
-      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.3.0/AppNext.ipa",
+      "version": "1.3.1",
+      "versionDate": "2026-12-12T05:01:17Z",
+      "versionDescription": "AppNext 1.3.1：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは SideStore Beta（0.7.0-20261206.542+6c257acf、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。",
+      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.3.1/AppNext.ipa",
       "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
       "tintColor": "#007AFF",
-      "size": 46957155,
+      "size": 46958101,
       "versions": [
+        {
+          "version": "1.3.1",
+          "date": "2026-12-12T05:01:17Z",
+          "localizedDescription": "AppNext 1.3.1：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは SideStore Beta（0.7.0-20261206.542+6c257acf、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。",
+          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.3.1/AppNext.ipa",
+          "size": 46958101,
+          "buildVersion": "1.3.1"
+        },
         {
           "version": "1.3.0",
           "date": "2026-12-12T04:42:56Z",
@@ -91,38 +99,6 @@
           "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.2.1/AppNext.ipa",
           "size": 61699391,
           "buildVersion": "1.2.1"
-        },
-        {
-          "version": "1.1.0",
-          "date": "2026-12-10T11:20:55Z",
-          "localizedDescription": "AppNext 1.1.0：内蔵ストアを AltStore 2.3.3 に戻しました（SideStore のサインインが anisette で失敗するため）。ログインは AltStore 方式、既定ソースは AppNext ソースのみ、日本語化・青テーマ（#007AFF）・表示名とアイコンは AppNext、StikDebug 同梱。",
-          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.1.0/AppNext.ipa",
-          "size": 61397457,
-          "buildVersion": "1.1.0"
-        }
-      ]
-    },
-    {
-      "name": "SideStore",
-      "bundleIdentifier": "com.SideStore.SideStore",
-      "developerName": "SideStore Team",
-      "subtitle": "AppNext 内蔵 SideStore",
-      "localizedDescription": "AppNext に内蔵された SideStore（Beta）です。Apple ID ログインと証明書の抽出はここで行います。アップデートは AppNext 本体側で行います。",
-      "version": "0.7.0-20261206.542+6c257acf",
-      "versionDate": "2026-12-12T04:42:56Z",
-      "versionDescription": "AppNext 1.3.0：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは SideStore Beta（0.7.0-20261206.542+6c257acf、名前は SideStore のまま、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。StikDebug 同梱。",
-      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.3.0/AppNext.ipa",
-      "iconURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
-      "tintColor": "#007AFF",
-      "size": 46957155,
-      "versions": [
-        {
-          "version": "0.7.0-20261206.542+6c257acf",
-          "date": "2026-12-12T04:42:56Z",
-          "localizedDescription": "AppNext 1.3.0：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは SideStore Beta（0.7.0-20261206.542+6c257acf、名前は SideStore のまま、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。StikDebug 同梱。",
-          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.3.0/AppNext.ipa",
-          "size": 46957155,
-          "buildVersion": "0.7.0-20261206.542+6c257acf"
         }
       ]
     },
@@ -193,6 +169,17 @@
     "com.imxieyi.andarium"
   ],
   "news": [
+    {
+      "title": "AppNext 1.3.1",
+      "identifier": "appnext-1.3.1",
+      "caption": "AppNext 1.3.1：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは SideStore Beta（0.7.0-20261206.542+6c257acf、デフォルト色は青、日本語表示）。Apple ID ログインは SideStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。",
+      "date": "2026-12-12T05:01:17Z",
+      "tintColor": "#007AFF",
+      "imageURL": "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png",
+      "appID": "com.kdt.livecontainer",
+      "url": "https://github.com/d51youkun/AppNext/releases/tag/appnext-1.3.1",
+      "notify": true
+    },
     {
       "title": "AppNext 1.3.0",
       "identifier": "appnext-1.3.0",
