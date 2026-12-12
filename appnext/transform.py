@@ -377,12 +377,26 @@ def step_siriguard(tree, hostsign_dir):
                        'siriguard', 'SiriGuard.m')
     if not os.path.exists(src):
         fail(f'siri guard missing: {src}')
-    pbx = open(os.path.join(tree, 'LiveContainer.xcodeproj',
-                            'project.pbxproj'), encoding='utf-8').read()
+    pbx_path = os.path.join(tree, 'LiveContainer.xcodeproj',
+                            'project.pbxproj')
+    pbx = open(pbx_path, encoding='utf-8').read()
     if 'PBXFileSystemSynchronizedRootGroup' not in pbx \
             or 'path = TweakLoader;' not in pbx:
         fail('TweakLoader is no longer a synchronized group; '
              'SiriGuard.m would not be compiled')
+    # In this project the synchronized group's membership is
+    # spelled out in the exception set (every existing .m is
+    # listed there); a new file that is not listed is silently
+    # left out of the target (observed: archive succeeded but
+    # the guard was missing from TweakLoader.dylib). Register
+    # SiriGuard.m the same way, count-asserted.
+    anchor = '\t\t\t\tTweakLoader.m,\n\t\t\t\t"UIKit+GuestHooks.m",'
+    if pbx.count(anchor) != 1:
+        fail('TweakLoader membership list drifted; '
+             're-check SiriGuard registration')
+    pbx = pbx.replace(anchor,
+                      '\t\t\t\tSiriGuard.m,\n' + anchor)
+    open(pbx_path, 'w', encoding='utf-8').write(pbx)
     dest = os.path.join(tree, 'TweakLoader', 'SiriGuard.m')
     shutil.copyfile(src, dest)
     log('  siriguard: guest SiriKit guard installed')
