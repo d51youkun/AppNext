@@ -344,7 +344,7 @@ def main():
           or '夏村洋平'.encode('utf-16-le') in support)
     check('settings blue lightened',
           struct.pack('<4d', 120/255, 180/255, 1.0, 1.0) in car
-          and struct.pack('<4d', 0.0, 64/255, 221/255, 1.0) not in car)
+          and struct.pack('<4d', 80/255, 150/255, 1.0, 1.0) in car)
     for banned in (b'prefersRemoteAltServer', b'devicePairingFile',
                    b'AppNextSourceRedirectProtocol',
                    b'AltStoreSigningCertificate.p12'):
