@@ -360,6 +360,34 @@ def step_notification(tree, hostsign_dir):
     log('  notification: guest forwarding hook installed')
 
 
+def step_siriguard(tree, hostsign_dir):
+    """Guest Siri Intents guard: guests run under the host
+    signature, which cannot carry com.apple.developer.siri on a
+    free Apple ID / imported certificate (SiriKit is not
+    available with free provisioning and an entitlement outside
+    the profile fails install). Guests touching INVocabulary
+    (e.g. LINE) therefore die at launch. SiriGuard.m makes the
+    SiriKit entry points fail soft in guests when the host
+    really lacks the entitlement. The TweakLoader target is a
+    file-system synchronized group, so dropping the file into
+    TweakLoader/ is enough; assert that shape so an upstream
+    project change fails loudly instead of silently dropping
+    the guard."""
+    src = os.path.join(os.path.dirname(os.path.abspath(hostsign_dir)),
+                       'siriguard', 'SiriGuard.m')
+    if not os.path.exists(src):
+        fail(f'siri guard missing: {src}')
+    pbx = open(os.path.join(tree, 'LiveContainer.xcodeproj',
+                            'project.pbxproj'), encoding='utf-8').read()
+    if 'PBXFileSystemSynchronizedRootGroup' not in pbx \
+            or 'path = TweakLoader;' not in pbx:
+        fail('TweakLoader is no longer a synchronized group; '
+             'SiriGuard.m would not be compiled')
+    dest = os.path.join(tree, 'TweakLoader', 'SiriGuard.m')
+    shutil.copyfile(src, dest)
+    log('  siriguard: guest SiriKit guard installed')
+
+
 def step_display_names(tree):
     """User-visible store name literals in host code -> AppNextStore.
     Functional identifiers (builtinSideStore, folder names, bundle
@@ -638,6 +666,7 @@ def main():
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
     step_notification(args.tree, args.hostsign)
+    step_siriguard(args.tree, args.hostsign)
     step_display_names(args.tree)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
