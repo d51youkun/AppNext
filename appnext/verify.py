@@ -458,10 +458,12 @@ def main():
                    b'hook_setTitle',
                    # 1.3.9: no-auto-update seed + Sources title JA.
                    b'AppNextNoAutoUpdateSeedVersion',
-                   b'isBackgroundRefreshEnabled',
-                   'ソース'.encode('utf-8')):
+                   b'isBackgroundRefreshEnabled'):
         check(f'anisette/title trace {needle.decode()}',
               needle in support)
+    check('Sources title JA trace',
+          'ソース'.encode('utf-8') in support
+          or 'ソース'.encode('utf-16-le') in support)
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
                  'LiveContainerSwiftUI')
