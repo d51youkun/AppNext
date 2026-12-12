@@ -103,10 +103,27 @@ def rebrand(text):
         return f'\x00URL{len(urls) - 1}\x00'
 
     tmp = URL_RE.sub(stash, text)
+    # Protect functional identifiers that merely contain the old
+    # brand names (bundle/group IDs, framework names, file names).
+    protected = []
+    for pat in (r'group\.com\.SideStore\.SideStore',
+                r'com\.SideStore\.SideStore',
+                r'SideStoreApp', r'SideStoreSupport',
+                r'SideStore\.conf', r'sidestore\.io'):
+        def _stash(m):
+            protected.append(m.group(0))
+            return f'\x00ID{len(protected) - 1}\x00'
+        tmp = re.sub(pat, _stash, tmp)
     tmp = tmp.replace('LiveContainers', NEW_NAME)
     tmp = tmp.replace('LiveContainer', NEW_NAME)
-    # The builtin store keeps its SideStore name.
-    tmp = tmp.replace('AltStore', 'SideStore')
+    # AppNext 1.3.2: user-visible store name is AppNextStore.
+    tmp = tmp.replace('AltStore', 'AppNextStore')
+    tmp = tmp.replace('SideStore', 'AppNextStore')
+    tmp = tmp.replace('Sidestore', 'AppNextStore')
+    tmp = tmp.replace('SideTeam', 'AppNextStore Team')
+    tmp = tmp.replace('Side Team', 'AppNextStore Team')
+    for i, p in enumerate(protected):
+        tmp = tmp.replace(f'\x00ID{i}\x00', p)
     for i, u in enumerate(urls):
         tmp = tmp.replace(f'\x00URL{i}\x00', u)
     return tmp
@@ -219,7 +236,7 @@ def step_hostsign(tree, hostsign_dir):
                 } header: {
                     Text("AppNext")
                 } footer: {
-                    Text("Apple IDログインはSideStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは本体側でも行えます。")
+                    Text("Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは本体側でも行えます。")
                         .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
@@ -293,6 +310,39 @@ def step_hostsign(tree, hostsign_dir):
         product_refs, 'target packageProductDependencies')
     open(pbx_path, 'w', encoding='utf-8').write(pbx)
     log('  hostsign: AltSign + minimuxer local SwiftPM deps')
+
+
+def step_display_names(tree):
+    """User-visible store name literals in host code -> AppNextStore.
+    Functional identifiers (builtinSideStore, folder names, bundle
+    IDs) are untouched."""
+    edits = [
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'Settings',
+                      'LCSettingsView.swift'),
+         [('case .SideStore: "SideStore"',
+           'case .SideStore: "AppNextStore"', 1),
+          ('Text("Nuke SideStore")',
+           'Text("AppNextStoreをリセット")', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                      'LCUtilsExtensions.swift'),
+         [('return "AltStore"', 'return "AppNextStore"', 1),
+          ('return "SideStore"', 'return "AppNextStore"', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'Settings',
+                      'LCJITLessDiagnoseView.swift'),
+         [('Text("AltStore")', 'Text("AppNextStore")', 1),
+          ('Text("SideStore")', 'Text("AppNextStore")', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
+                      'LCContainer.swift'),
+         [('LCContainer(folderName: "", name: "SideStore"',
+           'LCContainer(folderName: "", name: "AppNextStore"', 1)]),
+        (os.path.join(tree, 'ShareExtension',
+                      'ShareExtensionViewModel.swift'),
+         [('name: "SideStore",', 'name: "AppNextStore",', 1),
+          ('displayName: "SideStore",',
+           'displayName: "AppNextStore",', 1)]),
+    ]
+    for path, pairs in edits:
+        replace_in_file(path, pairs, 'display names')
 
 
 def step_xcstrings(tree):
@@ -399,8 +449,8 @@ def step_host_plist_and_settings(tree):
     root = os.path.join(tree, 'Resources', 'Settings.bundle', 'Root.plist')
     if os.path.exists(root):
         text = open(root, encoding='utf-8').read()
-        # 'Open SideStore' keeps the SideStore name.
         new = text.replace('LiveContainer', NEW_NAME)
+        new = new.replace('SideStore', 'AppNextStore')
         if new != text:
             open(root, 'w', encoding='utf-8').write(new)
             log('  Settings.bundle Root.plist rebranded')
@@ -497,6 +547,7 @@ def main():
     args = ap.parse_args()
     step_patch(args.tree, args.patch)
     step_hostsign(args.tree, args.hostsign)
+    step_display_names(args.tree)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
     step_host_plist_and_settings(args.tree)
