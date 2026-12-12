@@ -836,13 +836,24 @@ def step_sign_host(app, ldid, work):
     exe = os.path.join(app, 'LiveContainer')
     ent = os.path.join(work, 'host-ent.xml')
     out = subprocess.run([ldid, '-e', exe], capture_output=True, text=True)
-    if out.returncode == 0 and out.stdout.strip():
-        open(ent, 'w').write(out.stdout)
-        subprocess.run([ldid, f'-S{ent}', exe], check=True)
-        log('  host executable ldid ad-hoc re-signed (entitlements kept)')
-    else:
-        subprocess.run([ldid, '-S', exe], check=True)
-        log('  host executable ldid ad-hoc re-signed (no entitlements)')
+    if out.returncode != 0 or not out.stdout.strip():
+        # The host must keep its entitlements (get-task-allow for
+        # built-in JIT, app groups, keychain groups). Signing
+        # without them ships an app that can never enable JIT, so
+        # fail packaging instead of silently dropping them.
+        fail('host executable has no entitlements to keep '
+             '(archive entitlements drift?)')
+    try:
+        entitlements = plistlib.loads(out.stdout.encode())
+    except Exception as exc:
+        fail(f'host entitlements unparseable: {exc}')
+    if entitlements.get('get-task-allow') is not True:
+        fail('host entitlements lack get-task-allow=true '
+             f'(keys={sorted(entitlements)})')
+    open(ent, 'w').write(out.stdout)
+    subprocess.run([ldid, f'-S{ent}', exe], check=True)
+    log('  host executable ldid ad-hoc re-signed '
+        '(entitlements kept, get-task-allow=true)')
 
 
 def step_zip(build_root, out_path):
