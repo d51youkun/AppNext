@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+"""Built-in StikJIT integration step for transform.py.
+
+Reuses the existing LiveProcess app extension as the StikJIT helper
+(no new appex, no new App ID):
+
+  - copies appnext/jithelper/{AppNextJITHelper.swift,
+    AppNextJITRunner.h, AppNextJITRunner.m} into the tree's
+    LiveProcess/ folder (a PBXFileSystemSynchronizedRootGroup, so
+    the files join the LiveProcess target with no pbxproj source
+    entries);
+  - copies the pinned StikJIT.xcframework (fetched and SHA-256
+    verified by the workflow) into Dependencies/ and wires it in
+    pbxproj: weak-linked into LiveProcess only, embedded
+    (CodeSignOnCopy) into the host app's Frameworks/ where the
+    appex rpath @executable_path/../../Frameworks resolves it.
+    The host binary never links it;
+  - branches both LiveProcess entry paths (classic NSExtension
+    userInfo in main.m, LivePlugIn launch-configuration envelope
+    in LivePlugIn.m) into AppNextJITRunRequest when the request
+    carries an "appnextJIT" dictionary;
+  - extends LivePlugInServer with a JIT event command, an event
+    handler, and a server-running probe so the host can pick the
+    transport that will actually reach the helper;
+  - exposes LivePlugInServer.h to the host SwiftUI target through
+    its bridging header.
+
+Every replacement is count-asserted, like the rest of transform.py:
+upstream drift fails the build loudly instead of shipping a
+half-wired JIT helper. Bundle IDs, app-group IDs and the
+LiveProcess deployment target (iOS 15.0) are unchanged; StikJIT
+(minimum iOS 17.4) is weak-linked and availability-gated.
+"""
+import os
+import shutil
+
+# pbxproj object IDs for the StikJIT wiring (24 hex chars, checked
+# absent before insertion).
+_ID_FILE_REF = 'A11100000000000000000001'
+_ID_BUILD_WEAK = 'A11100000000000000000002'
+_ID_BUILD_EMBED = 'A11100000000000000000003'
+
+
+def _replace(text, old, new, expected, label, fail):
+    count = text.count(old)
+    if count != expected:
+        fail(f'jit: {label}: anchor count {count} != {expected}')
+    return text.replace(old, new)
+
+
+def _edit_file(path, pairs, label, fail, log):
+    text = open(path, encoding='utf-8').read()
+    for old, new, expected in pairs:
+        text = _replace(text, old, new, expected, label, fail)
+    open(path, 'w', encoding='utf-8').write(text)
+    log(f'  jit: {label} patched')
+
+
+def patch_liveplugin_server_h(text, fail):
+    if 'LCLivePlugInCommandJITEvent' in text:
+        fail('jit: LivePlugInServer.h already patched')
+    text = _replace(
+        text,
+        """typedef NS_ENUM(int64_t, LCLivePlugInCommand) {
+    LCLivePlugInCommandLaunchConfiguration = 1,
+    LCLivePlugInCommandError = 2,
+    LCLivePlugInCommandConnect = 3,
+};""",
+        """typedef NS_ENUM(int64_t, LCLivePlugInCommand) {
+    LCLivePlugInCommandLaunchConfiguration = 1,
+    LCLivePlugInCommandError = 2,
+    LCLivePlugInCommandConnect = 3,
+    // AppNext built-in JIT: helper -> host progress/result event,
+    // payload is a UTF-8 JSON string in the "payload" data field.
+    LCLivePlugInCommandJITEvent = 4,
+};
+
+// AppNext built-in JIT, classic transport: the helper connects to
+// the host's anonymous NSXPCListener endpoint (passed in the
+// NSExtensionItem userInfo) and reports one JSON event per call.
+@protocol AppNextJITHelperEvents <NSObject>
+- (void)jitEvent:(NSString *)json;
+@end""",
+        1, 'LivePlugInServer.h command enum', fail)
+    text = _replace(
+        text,
+        """@interface LCLivePlugIn : NSObject
+@property(nonatomic) pid_t pid;
++ (void)startServer;""",
+        """@interface LCLivePlugIn : NSObject
+@property(nonatomic) pid_t pid;
+// AppNext built-in JIT: receives @{@"json": NSString} events from
+// a helper launched through the LivePlugIn envelope transport.
+@property(nonatomic, copy, nullable) void (^jitEventHandler)(NSDictionary *event);
++ (void)startServer;
+// AppNext built-in JIT: YES when this process already runs the
+// LivePlugIn bootstrap server. The host must then use the envelope
+// transport, because LiveProcess's NSExtensionMain diverts new
+// instances into LivePlugInMain whenever the service exists and
+// classic inputItems userInfo would never be delivered. The host
+// never starts the server just for JIT: registering it in the UI
+// process would divert later classic LiveProcess launches
+// (multitask guests, builtin-store refresh) and hang them.
++ (BOOL)livePlugInServerIsRunning;""",
+        1, 'LivePlugInServer.h interface', fail)
+    return text
+
+
+def patch_liveplugin_server_m(text, fail):
+    if 'livePlugInServerIsRunning' in text:
+        fail('jit: LivePlugInServer.m already patched')
+    text = _replace(
+        text,
+        """+ (void)startServer {""",
+        """+ (BOOL)livePlugInServerIsRunning {
+    if (listener) return YES;
+    NSString *appGroup = LCSharedUtils.appGroupID;
+    if (!appGroup.length) return NO;
+    NSString *serviceName = LCLivePlugInServiceName(appGroup, getpid());
+    mach_port_t port = MACH_PORT_NULL;
+    kern_return_t status = bootstrap_look_up(bootstrap_port,
+                                             serviceName.UTF8String,
+                                             &port);
+    if (status == KERN_SUCCESS && MACH_PORT_VALID(port)) {
+        mach_port_deallocate(mach_task_self(), port);
+        return YES;
+    }
+    return NO;
+}
+
++ (void)startServer {""",
+        1, 'LivePlugInServer.m server probe', fail)
+    text = _replace(
+        text,
+        """                } else if (command == LCLivePlugInCommandError && process.connection == peer) {
+                    const char *message = xpc_dictionary_get_string(event, "error");
+                    xpc_object_t reply = xpc_dictionary_create_reply(event);
+                    if (reply) xpc_connection_send_message(peer, reply);
+                    [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];""",
+        """                } else if (command == LCLivePlugInCommandJITEvent && process.connection == peer && process.jitEventHandler) {
+                    size_t length = 0;
+                    const void *bytes = xpc_dictionary_get_data(event, "payload", &length);
+                    xpc_object_t reply = xpc_dictionary_create_reply(event);
+                    if (reply) xpc_connection_send_message(peer, reply);
+                    if (bytes && length) {
+                        NSString *json = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+                        if (json) process.jitEventHandler(@{@"json": json});
+                        // The result event ends the launch record.
+                        NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:length] options:0 error:nil];
+                        if ([parsed[@"type"] isEqualToString:@"result"]) {
+                            [launches removeObjectForKey:process.identifier];
+                        }
+                    }
+                } else if (command == LCLivePlugInCommandError && process.connection == peer) {
+                    const char *message = xpc_dictionary_get_string(event, "error");
+                    xpc_object_t reply = xpc_dictionary_create_reply(event);
+                    if (reply) xpc_connection_send_message(peer, reply);
+                    if (process.jitEventHandler) {
+                        NSDictionary *result = @{@"type": @"result", @"ok": @NO,
+                            @"error": message ? @(message) : @"LivePlugIn failed to launch"};
+                        NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+                        NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                        process.jitEventHandler(@{@"json": json ?: @"{}"});
+                        [launches removeObjectForKey:process.identifier];
+                    } else {
+                        [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];
+                    }""",
+        1, 'LivePlugInServer.m JIT event routing', fail)
+    return text
+
+
+def patch_liveprocess_main_m(text, fail):
+    if 'appnextJIT' in text:
+        fail('jit: LiveProcess/main.m already patched')
+    text = _replace(
+        text,
+        """#import "../LiveContainer/LCSharedUtils.h\"""",
+        """#import "../LiveContainer/LCSharedUtils.h"
+#import "AppNextJITRunner.h\"""",
+        1, 'LiveProcess/main.m import', fail)
+    text = _replace(
+        text,
+        """    // Check if we received a request to execute a custom payload""",
+        """    // AppNext built-in JIT, classic transport: the host launched
+    // us with an appnextJIT request and an anonymous NSXPCListener
+    // endpoint for progress/result events. This branch must stay
+    // ahead of guest-app handling; it never touches selected-app
+    // state, bookmarks or HOME.
+    NSDictionary *jitRequest = appInfo[@"appnextJIT"];
+    if ([jitRequest isKindOfClass:NSDictionary.class]) {
+        NSXPCListenerEndpoint *jitEndpoint =
+            jitRequest[@"appnextJITEndpoint"];
+        NSXPCConnection *jitConnection = nil;
+        NSObject<AppNextJITHelperEvents> *jitProxy = nil;
+        if (jitEndpoint) {
+            jitConnection = [[NSXPCConnection alloc]
+                initWithListenerEndpoint:jitEndpoint];
+            jitConnection.remoteObjectInterface =
+                [NSXPCInterface interfaceWithProtocol:
+                    @protocol(AppNextJITHelperEvents)];
+            [jitConnection activate];
+            jitProxy = [jitConnection remoteObjectProxy];
+        }
+        int jitRC = AppNextJITRunRequest(jitRequest, ^(NSString *json) {
+            [jitProxy jitEvent:json];
+        });
+        // Give the final event a moment to flush before exiting.
+        [NSThread sleepForTimeInterval:0.2];
+        [jitConnection invalidate];
+        [LiveProcessHandler.extensionContext
+            completeRequestReturningItems:nil completionHandler:nil];
+        return jitRC;
+    }
+
+    // Check if we received a request to execute a custom payload""",
+        1, 'LiveProcess/main.m JIT branch', fail)
+    return text
+
+
+def patch_liveplugin_m(text, fail):
+    if 'appnextJIT' in text:
+        fail('jit: LiveProcess/LivePlugIn.m already patched')
+    text = _replace(
+        text,
+        """#import "../LiveContainer/LCSharedUtils.h\"""",
+        """#import "../LiveContainer/LCSharedUtils.h"
+#import "AppNextJITRunner.h\"""",
+        1, 'LiveProcess/LivePlugIn.m import', fail)
+    # Event sender on the existing host connection, next to the
+    # existing error reporter.
+    text = _replace(
+        text,
+        """+ (NSString*)retrieveLaunchConfiguration {""",
+        """+ (void)sendJITEvent:(NSString *)json {
+    if (!hostConnection) return;
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(message, "cmd",
+                             LCLivePlugInCommandJITEvent);
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    xpc_dictionary_set_data(message, "payload",
+                            data.bytes, data.length);
+    dispatch_semaphore_t delivered = dispatch_semaphore_create(0);
+    xpc_connection_send_message_with_reply(
+        hostConnection, message,
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+        ^(xpc_object_t reply) { dispatch_semaphore_signal(delivered); });
+    // Bounded wait, like reportLivePlugInError: a dead host must
+    // not wedge the helper. Progress loss is acceptable; the
+    // result event gets the same bound and the host also watches
+    // for helper exit.
+    dispatch_semaphore_wait(
+        delivered,
+        dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+}
+
++ (NSString*)retrieveLaunchConfiguration {""",
+        1, 'LiveProcess/LivePlugIn.m JIT event sender', fail)
+    text = _replace(
+        text,
+        """    NSDictionary *appInfo = LivePlugInHandler.retrievedAppInfo;
+
+    configError = LCRunGuestExtension(appInfo, argc, argv, envp, apple);""",
+        """    NSDictionary *appInfo = LivePlugInHandler.retrievedAppInfo;
+
+    // AppNext built-in JIT, envelope transport: the host already
+    // ran the LivePlugIn server, so the request arrived as the
+    // launch configuration instead of classic inputItems userInfo.
+    NSDictionary *jitRequest = appInfo[@"appnextJIT"];
+    if ([jitRequest isKindOfClass:NSDictionary.class]) {
+        int jitRC = AppNextJITRunRequest(jitRequest, ^(NSString *json) {
+            [LivePlugInHandler sendJITEvent:json];
+        });
+        return jitRC;
+    }
+
+    configError = LCRunGuestExtension(appInfo, argc, argv, envp, apple);""",
+        1, 'LiveProcess/LivePlugIn.m JIT branch', fail)
+    return text
+
+
+def patch_bridging_header(text, fail):
+    if 'LivePlugInServer.h' in text:
+        fail('jit: bridging header already patched')
+    return _replace(
+        text,
+        '#include "../LiveContainer/FoundationPrivate.h"',
+        '#include "../LiveContainer/FoundationPrivate.h"\n'
+        '#include "../LiveContainer/LivePlugInSupport/LivePlugInServer.h"',
+        1, 'bridging header LivePlugInServer', fail)
+
+
+def patch_pbxproj(text, fail):
+    for object_id in (_ID_FILE_REF, _ID_BUILD_WEAK, _ID_BUILD_EMBED):
+        if object_id in text:
+            fail(f'jit: pbxproj already contains {object_id}')
+    if 'StikJIT.xcframework' in text:
+        fail('jit: pbxproj already mentions StikJIT.xcframework; '
+             'upstream drift?')
+    # Build files: weak link for LiveProcess, embed for the host.
+    text = _replace(
+        text,
+        '/* End PBXBuildFile section */',
+        f'\t\t{_ID_BUILD_WEAK} /* StikJIT.xcframework in Frameworks */ = '
+        f'{{isa = PBXBuildFile; fileRef = {_ID_FILE_REF} '
+        f'/* StikJIT.xcframework */; settings = '
+        f'{{ATTRIBUTES = (Weak, ); }}; }};\n'
+        f'\t\t{_ID_BUILD_EMBED} /* StikJIT.xcframework in Embed '
+        f'Frameworks */ = {{isa = PBXBuildFile; fileRef = '
+        f'{_ID_FILE_REF} /* StikJIT.xcframework */; settings = '
+        f'{{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n'
+        '/* End PBXBuildFile section */',
+        1, 'pbxproj build files', fail)
+    # File reference, in the Frameworks group.
+    text = _replace(
+        text,
+        '/* End PBXFileReference section */',
+        f'\t\t{_ID_FILE_REF} /* StikJIT.xcframework */ = '
+        f'{{isa = PBXFileReference; lastKnownFileType = '
+        f'wrapper.xcframework; name = StikJIT.xcframework; '
+        f'path = Dependencies/StikJIT.xcframework; '
+        f'sourceTree = "<group>"; }};\n'
+        '/* End PBXFileReference section */',
+        1, 'pbxproj file reference', fail)
+    text = _replace(
+        text,
+        '\t\t\t\tE1946AD63041BFDD005CBEDD /* IOKit.framework */,\n',
+        '\t\t\t\tE1946AD63041BFDD005CBEDD /* IOKit.framework */,\n'
+        f'\t\t\t\t{_ID_FILE_REF} /* StikJIT.xcframework */,\n',
+        1, 'pbxproj Frameworks group', fail)
+    # LiveProcess Frameworks phase: weak-link StikJIT. The appex
+    # deployment target stays 15.0; the framework (17.4+) is only
+    # touched behind availability checks.
+    text = _replace(
+        text,
+        """\t\tE1292AE22DCA3A660065E12D /* Frameworks */ = {
+\t\t\tisa = PBXFrameworksBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\tE1292C052DCA3EF00065E12D /* LiveContainerShared.framework in Frameworks */,
+\t\t\t);""",
+        f"""\t\tE1292AE22DCA3A660065E12D /* Frameworks */ = {{
+\t\t\tisa = PBXFrameworksBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\tE1292C052DCA3EF00065E12D /* LiveContainerShared.framework in Frameworks */,
+\t\t\t\t{_ID_BUILD_WEAK} /* StikJIT.xcframework in Frameworks */,
+\t\t\t);""",
+        1, 'pbxproj LiveProcess frameworks phase', fail)
+    # Host Embed Frameworks phase: the framework physically lives
+    # in the host app's Frameworks/ (signed with the app, resolved
+    # by the appex through @executable_path/../../Frameworks).
+    # The host binary does not link it.
+    text = _replace(
+        text,
+        '\t\t\t\t17413FBC2D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework in Embed Frameworks */,\n',
+        '\t\t\t\t17413FBC2D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework in Embed Frameworks */,\n'
+        f'\t\t\t\t{_ID_BUILD_EMBED} /* StikJIT.xcframework in Embed Frameworks */,\n',
+        1, 'pbxproj host embed frameworks phase', fail)
+    return text
+
+
+def step_jit(tree, jithelper_dir, xcframework, fail, log):
+    """Apply the built-in StikJIT integration to an upstream tree."""
+    if not jithelper_dir or not os.path.isdir(jithelper_dir):
+        fail('--jithelper is required (appnext/jithelper)')
+    if not xcframework or not os.path.isdir(xcframework):
+        fail('--stikjit-xcframework is required '
+             '(workflow fetches the pinned release asset)')
+    for rel in ('ios-arm64/StikJIT.framework/StikJIT',
+                'ios-arm64/StikJIT.framework/Info.plist',
+                'ios-arm64/StikJIT.framework/universal.js'):
+        if not os.path.isfile(os.path.join(xcframework, rel)):
+            fail(f'StikJIT.xcframework missing {rel}')
+
+    # Helper sources into LiveProcess/ (synchronized group).
+    dest = os.path.join(tree, 'LiveProcess')
+    for name in ('AppNextJITHelper.swift', 'AppNextJITRunner.h',
+                 'AppNextJITRunner.m'):
+        src = os.path.join(jithelper_dir, name)
+        if not os.path.isfile(src):
+            fail(f'jithelper source missing: {src}')
+        shutil.copyfile(src, os.path.join(dest, name))
+    log('  jit: helper sources installed into LiveProcess/')
+
+    # Pinned framework into Dependencies/ (pbxproj path above).
+    deps = os.path.join(tree, 'Dependencies')
+    os.makedirs(deps, exist_ok=True)
+    target = os.path.join(deps, 'StikJIT.xcframework')
+    if os.path.exists(target):
+        shutil.rmtree(target)
+    shutil.copytree(xcframework, target, symlinks=True)
+    log('  jit: StikJIT.xcframework installed into Dependencies/')
+
+    # LiveProcess gains its first Swift file; pin the language
+    # version in its xcconfig instead of touching both configs.
+    xcconfig = os.path.join(tree, 'xcconfigs', 'LiveProcess.xcconfig')
+    text = open(xcconfig, encoding='utf-8').read()
+    if 'SWIFT_VERSION' in text:
+        fail('jit: LiveProcess.xcconfig already sets SWIFT_VERSION')
+    with open(xcconfig, 'a', encoding='utf-8') as f:
+        f.write('\n// AppNext built-in JIT helper (Swift in LiveProcess)\n'
+                'SWIFT_VERSION = 5.0\n')
+    log('  jit: LiveProcess SWIFT_VERSION pinned')
+
+    edits = [
+        (os.path.join(tree, 'LiveContainer', 'LivePlugInSupport',
+                      'LivePlugInServer.h'),
+         patch_liveplugin_server_h, 'LivePlugInServer.h'),
+        (os.path.join(tree, 'LiveContainer', 'LivePlugInSupport',
+                      'LivePlugInServer.m'),
+         patch_liveplugin_server_m, 'LivePlugInServer.m'),
+        (os.path.join(tree, 'LiveProcess', 'main.m'),
+         patch_liveprocess_main_m, 'LiveProcess/main.m'),
+        (os.path.join(tree, 'LiveProcess', 'LivePlugIn.m'),
+         patch_liveplugin_m, 'LiveProcess/LivePlugIn.m'),
+        (os.path.join(tree, 'LiveContainerSwiftUI',
+                      'LiveContainerSwiftUI-Bridging-Header.h'),
+         patch_bridging_header, 'bridging header'),
+        (os.path.join(tree, 'LiveContainer.xcodeproj',
+                      'project.pbxproj'),
+         patch_pbxproj, 'project.pbxproj'),
+    ]
+    for path, patch, label in edits:
+        text = open(path, encoding='utf-8').read()
+        open(path, 'w', encoding='utf-8').write(patch(text, fail))
+        log(f'  jit: {label} patched')
+    log('  jit: built-in StikJIT wired into LiveProcess '
+        '(weak link, host-embedded, no new App ID)')
