@@ -9,7 +9,10 @@ import argparse
 import datetime
 import json
 
-ICON = 'https://raw.githubusercontent.com/d51youkun/AppNext/main/source/icon.png'
+# Serve the icon through the Worker: the raw.githubusercontent.com
+# URL did not load in the builtin store's My Apps (placeholder
+# forever, 2026-12-12 device report); Worker-served PNGs do.
+ICON = 'https://appnext-mods-source.by-youhei.workers.dev/icon/appnext.png'
 
 
 def main():
@@ -24,6 +27,7 @@ def main():
 
     data = json.load(open(args.source, encoding='utf-8'))
     data['name'] = 'AppNextStore'
+    data['iconURL'] = ICON
     now = datetime.datetime.now(datetime.timezone.utc)
     iso = now.strftime('%Y-%m-%dT%H:%M:%SZ')
     desc = (f'AppNext {args.version}：上流 LiveContainer '
