@@ -15,6 +15,7 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 struct AppNextSignView: View {
     @StateObject private var engine = AppNextSignEngine.shared
@@ -34,8 +35,10 @@ struct AppNextSignView: View {
                 sideStoreSection
                 certImportSection
                 pairingSection
+                AppNextJITSection()
                 installSection
                 refreshSection
+                notificationSection
                 logSection
             }
             .padding(.horizontal, 16)
@@ -289,6 +292,27 @@ struct AppNextSignView: View {
         }
     }
 
+    // ゲストアプリのローカル通知をAppNextの通知として即転送する設定。
+    // 既定ON。状態はアプリグループ内のファイルでゲスト側フックと共有。
+    // プッシュ通知は実インストールID宛のみのためゲストには届かない。
+    @State private var notificationForward = AppNextNotificationForward.isEnabled
+
+    @ViewBuilder
+    private var notificationSection: some View {
+        section(title: "通知",
+                footer: "ゲストアプリのローカル通知を、アプリ名・タイトル・本文を保持してAppNextの通知として即転送します。プッシュ通知は実インストールID宛のみのため、ゲストアプリには届きません。") {
+            Toggle("ゲストの通知を転送", isOn: $notificationForward)
+                .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
+                .onChange(of: notificationForward) { enabled in
+                    AppNextNotificationForward.setEnabled(enabled)
+                    if enabled {
+                        UNUserNotificationCenter.current()
+                            .requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+                    }
+                }
+        }
+    }
+
     @ViewBuilder
     private var logSection: some View {
         section(title: "ログ",
@@ -352,4 +376,30 @@ struct AppNextShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: [url], applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+// Shared with the guest-side hook in TweakLoader/Notification.m via
+// a file in the app group container. Absent file = ON (default).
+enum AppNextNotificationForward {
+    private static var fileURL: URL? {
+        LCSharedUtils.appGroupPath()?
+            .appendingPathComponent("LiveContainer", isDirectory: true)
+            .appendingPathComponent("AppNextNotificationForward.txt")
+    }
+
+    static var isEnabled: Bool {
+        guard let url = fileURL,
+              let value = try? String(contentsOf: url, encoding: .utf8)
+        else { return true }
+        return !value.hasPrefix("0")
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        guard let url = fileURL else { return }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        try? (enabled ? "1" : "0").write(to: url, atomically: true,
+                                         encoding: .utf8)
+    }
 }
