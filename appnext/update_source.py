@@ -85,7 +85,7 @@ def main():
                f'appnext-{args.version}',
         'notify': True,
     })
-    data['news'] = news[:20]
+    data['news'] = news[:1]  # AppNext: news is latest single item only
 
     with open(args.source, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
