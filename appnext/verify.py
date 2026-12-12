@@ -335,6 +335,9 @@ def main():
           '証明書'.encode('utf-8') in support or
           '証明書'.encode('utf-16-le') in support)
     check('no store color hook', b'hook_colorNamed' not in support)
+    check('updates tab trace',
+          'アップデート'.encode() in blob('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI')
+          if exists('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI') else False)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
