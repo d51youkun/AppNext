@@ -359,6 +359,10 @@ def main():
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
                  'LiveContainerSwiftUI')
+    check('developer link is d51youkun/AppNext',
+          b'd51youkun/AppNext' in lcsui
+          and b'khanhduytran0' not in lcsui
+          and b'Huge_Black' not in lcsui)
     check('AppNext2/3 container names',
           b'AppNext2' in lcsui and b'AppNext3' in lcsui)
     # Host-side signing engine traces (AppNextSign).
