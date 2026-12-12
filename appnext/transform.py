@@ -209,6 +209,160 @@ HOSTSIGN_PACKAGES = [
 ]
 
 
+def step_multi_container(tree):
+    """AppNext2/3 recognition.
+
+    Root cause of 「AppNext2,3、認識されない」: the install buttons
+    were renamed LiveContainer2/3 -> AppNext2/3, and
+    archiveIPAWithBundleName: derives BOTH the bundle ID
+    (com.kdt.AppNext2) and the URL scheme (appnext2) from that
+    name. But every recognition path still only knew the upstream
+    schemes livecontainer2/3: the launch-priority list
+    (canOpenURL), LCSharedUtils.lcUrlSchemes (shared-app /
+    multitask launch order) and LSApplicationQueriesSchemes
+    (without which canOpenURL always answers NO). So an installed
+    AppNext2 was invisible to the primary container.
+
+    Fix: recognize appnext2/3 everywhere, keeping livecontainer2/3
+    as legacy aliases so existing LiveContainer2/3 installs keep
+    working. The priority list resolves each container to the
+    scheme that is actually installed (appnext2 preferred) and
+    maps saved legacy schemes onto it.
+    """
+    shared_utils = os.path.join(tree, 'LiveContainer',
+                                'LCSharedUtils.m')
+    replace_in_file(shared_utils, [
+        ('NSArray<NSString *> *defaultSchemes = '
+         '@[@"livecontainer", @"livecontainer2", @"livecontainer3"];',
+         'NSArray<NSString *> *defaultSchemes = '
+         '@[@"livecontainer", @"appnext2", @"livecontainer2", '
+         '@"appnext3", @"livecontainer3"];', 1),
+    ], 'multi-container schemes')
+
+    info_plist = os.path.join(tree, 'LiveContainer', 'Info.plist')
+    replace_in_file(info_plist, [
+        ('\t\t<string>livecontainer3</string>\n',
+         '\t\t<string>livecontainer3</string>\n'
+         '\t\t<string>appnext2</string>\n'
+         '\t\t<string>appnext3</string>\n', 1),
+    ], 'multi-container query schemes')
+
+    multi = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                         'Settings', 'LCMultiLCManagementView.swift')
+    replace_in_file(multi, [
+        ("""private struct LaunchPriorityLC: Identifiable, Hashable {
+    let scheme: String
+    let displayName: String
+
+    var id: String { scheme }
+}
+
+private let knownLiveContainers = [
+    LaunchPriorityLC(scheme: "livecontainer", displayName: "AppNext"),
+    LaunchPriorityLC(scheme: "livecontainer2", displayName: "AppNext2"),
+    LaunchPriorityLC(scheme: "livecontainer3", displayName: "AppNext3")
+]""",
+         """private struct LaunchPriorityLC: Identifiable, Hashable {
+    let scheme: String
+    let displayName: String
+    // Legacy upstream scheme for the same container slot
+    // (LiveContainer2/3 installs made before the AppNext rename).
+    var aliases: [String] = []
+
+    var id: String { scheme }
+    var allSchemes: [String] { [scheme] + aliases }
+}
+
+// AppNext2/3 are created by archiveIPAWithBundleName:, which
+// derives the URL scheme from the name (appnext2/appnext3) --
+// probing only livecontainer2/3 never recognized them.
+private let knownLiveContainers = [
+    LaunchPriorityLC(scheme: "livecontainer", displayName: "AppNext"),
+    LaunchPriorityLC(scheme: "appnext2", displayName: "AppNext2",
+                     aliases: ["livecontainer2"]),
+    LaunchPriorityLC(scheme: "appnext3", displayName: "AppNext3",
+                     aliases: ["livecontainer3"])
+]
+
+private func appNextCanOpen(scheme: String) -> Bool {
+    guard let url = URL(string: "\\(scheme)://") else {
+        return false
+    }
+    return UIApplication.shared.canOpenURL(url)
+}""", 1),
+        # Install-button check mark: recognize both the AppNext2/3
+        # scheme and a legacy LiveContainer2/3 install.
+        ("""        self._detected = State(initialValue: UIApplication.shared.canOpenURL(URL(string: "\\(lcName.lowercased())://")!))""",
+         """        self._detected = State(initialValue: InstallAnotherLCButton.isDetected(lcName: lcName))""", 1),
+        ("""    func updateInstallStatus() {
+        detected = UIApplication.shared.canOpenURL(URL(string: "\\(lcName.lowercased())://")!)
+    }""",
+         """    func updateInstallStatus() {
+        detected = Self.isDetected(lcName: lcName)
+    }
+
+    static func isDetected(lcName: String) -> Bool {
+        let scheme = lcName.lowercased()
+        if appNextCanOpen(scheme: scheme) {
+            return true
+        }
+        // Legacy LiveContainer2/3 installed under the old scheme.
+        let legacy = scheme.replacingOccurrences(of: "appnext",
+                                                 with: "livecontainer")
+        return legacy != scheme && appNextCanOpen(scheme: legacy)
+    }""", 1),
+        ("""    private func isInstalled(scheme: String) -> Bool {
+        if scheme == "livecontainer" {
+            return true
+        }
+        guard let url = URL(string: "\\(scheme)://") else {
+            return false
+        }
+        return UIApplication.shared.canOpenURL(url)
+    }""",
+         """    // Resolve a container slot to the scheme that is actually
+    // installed (appnext2 preferred, legacy livecontainer2 as
+    // fallback), or nil when neither is present.
+    private func resolvedItem(_ item: LaunchPriorityLC)
+        -> LaunchPriorityLC? {
+        if item.scheme == "livecontainer" {
+            return item
+        }
+        for scheme in item.allSchemes where appNextCanOpen(scheme: scheme) {
+            return LaunchPriorityLC(scheme: scheme,
+                                    displayName: item.displayName,
+                                    aliases: item.aliases)
+        }
+        return nil
+    }""", 1),
+        ("""        let installedItems = knownLiveContainers.filter { isInstalled(scheme: $0.scheme) }
+        let installedByScheme = Dictionary(uniqueKeysWithValues: installedItems.map { ($0.scheme, $0) })
+        let installedSchemes = Set(installedItems.map(\\.scheme))""",
+         """        let installedItems = knownLiveContainers.compactMap { resolvedItem($0) }
+        let installedByScheme = Dictionary(uniqueKeysWithValues: installedItems.map { ($0.scheme, $0) })""", 1),
+        # Saved priority may hold legacy schemes; map them onto the
+        # resolved item instead of dropping the container.
+        ("""        for rawScheme in savedSchemes {
+            let scheme = rawScheme.lowercased()
+            guard installedSchemes.contains(scheme), !orderedSchemes.contains(scheme) else {
+                continue
+            }
+            orderedSchemes.append(scheme)
+        }""",
+         """        for rawScheme in savedSchemes {
+            let saved = rawScheme.lowercased()
+            guard let item = installedItems.first(where: {
+                      $0.allSchemes.contains(saved)
+                  }), !orderedSchemes.contains(item.scheme) else {
+                continue
+            }
+            orderedSchemes.append(item.scheme)
+        }""", 1),
+    ], 'multi-container recognition')
+    log('  multi-container: appnext2/3 recognized '
+        '(livecontainer2/3 kept as legacy aliases)')
+
+
 def step_hostsign(tree, hostsign_dir):
     if not hostsign_dir:
         fail('--hostsign is required')
@@ -694,6 +848,7 @@ def main():
     ap.add_argument('--version', required=True)
     args = ap.parse_args()
     step_patch(args.tree, args.patch)
+    step_multi_container(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
