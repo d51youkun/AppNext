@@ -280,6 +280,16 @@ def step_hostsign(tree, hostsign_dir):
                     'updates tab')
     log('  updates tab installed (between apps and tweaks)')
 
+    # AppNext 1.4.0: JIT auto-enable on launch after the first
+    # successful manual enable (「JITを1度有効化したら次から自動に」).
+    replace_in_file(tabview, [
+        ('        .downloadAlert(helper: downloadHelper)',
+         '        .downloadAlert(helper: downloadHelper)\n'
+         '        .task { AppNextJITCoordinator.shared.autoEnableIfNeeded() }',
+         1),
+    ], 'jit auto-enable on launch')
+    log('  jit auto-enable launch hook installed')
+
     # SwiftPM dependencies on the LiveContainerSwiftUI target.
     pbx_path = os.path.join(tree, 'LiveContainer.xcodeproj',
                             'project.pbxproj')
