@@ -209,7 +209,7 @@ index 8541a3a..4119256 100644
      return LCSharedUtils.appGroupID;
  }
  
-@@ -96,11 +100,172 @@ static id SSSceneObserver;
+@@ -96,11 +100,173 @@ static id SSSceneObserver;
  
  @end
  
@@ -245,6 +245,7 @@ index 8541a3a..4119256 100644
 +            @"Device ID": @"デバイスID",
 +            @"Port": @"ポート",
 +            @"Pair with SideStore": @"Pair with AppNext",
++            @"View App IDs": @"App IDを表示",
 +        };
 +    });
 +    NSString *exact = exactDisplay[text];
