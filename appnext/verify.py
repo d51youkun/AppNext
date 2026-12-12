@@ -338,6 +338,16 @@ def main():
     check('updates tab trace',
           'アップデート'.encode() in blob('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI')
           if exists('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI') else False)
+    # Both default sources seeded host-side: AppNextStore (public,
+    # AppNext only) and 洋平のアプリソース (everything else).
+    swiftui = (blob('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI')
+               if exists('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI')
+               else b'')
+    check('AppNextStore source trace',
+          b'raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json'
+          in swiftui)
+    check('yohei app source trace',
+          b'appnext-mods-source.by-youhei.workers.dev' in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
