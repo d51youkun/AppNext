@@ -15,16 +15,21 @@ struct AppNextUpdatesView: View {
     }
 
     /// This container's display name. AppNext2/3 are separate
-    /// installs of the same host (bundle IDs com.kdt.livecontainer2
-    /// / 3, possibly with a team suffix), so the source's AppNext
-    /// entry (com.kdt.livecontainer) must match them too; matching
+    /// installs of the same host; archiveIPAWithBundleName:
+    /// derives their bundle IDs from the name
+    /// (com.kdt.AppNext2 / com.kdt.AppNext3, possibly with a team
+    /// suffix), while legacy LiveContainer2/3 installs use
+    /// com.kdt.livecontainer2 / 3. The source's AppNext entry
+    /// (com.kdt.livecontainer) must match them too; matching
     /// only guest apps left AppNext2 unrecognized for updates.
     private static var hostContainerName: String {
-        let bundleID = Bundle.main.bundleIdentifier ?? ""
-        if bundleID.hasPrefix("com.kdt.livecontainer2") {
+        let bundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
+        if bundleID.hasPrefix("com.kdt.appnext2")
+            || bundleID.hasPrefix("com.kdt.livecontainer2") {
             return "AppNext2"
         }
-        if bundleID.hasPrefix("com.kdt.livecontainer3") {
+        if bundleID.hasPrefix("com.kdt.appnext3")
+            || bundleID.hasPrefix("com.kdt.livecontainer3") {
             return "AppNext3"
         }
         return "AppNext"
