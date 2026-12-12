@@ -38,6 +38,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from jit_transform import step_jit  # noqa: E402
+
 NEW_NAME = 'AppNext'
 URL_RE = re.compile(r'https?://[^\s)\]]+')
 
@@ -339,6 +342,24 @@ def step_hostsign(tree, hostsign_dir):
     log('  hostsign: AltSign + minimuxer local SwiftPM deps')
 
 
+def step_notification(tree, hostsign_dir):
+    """Guest local-notification forwarding: replace upstream
+    TweakLoader/Notification.m with the AppNext version (host
+    bundle ID by default + request rewrite keeping app name /
+    title / body, toggle file in the app group, default ON)."""
+    src = os.path.join(os.path.dirname(os.path.abspath(hostsign_dir)),
+                       'notification', 'Notification.m')
+    dest = os.path.join(tree, 'TweakLoader', 'Notification.m')
+    if not os.path.exists(src):
+        fail(f'notification hook missing: {src}')
+    upstream = open(dest, encoding='utf-8').read()
+    if 'fixLocalNotification' not in upstream:
+        fail('upstream TweakLoader/Notification.m drifted; '
+             're-check the AppNext replacement')
+    shutil.copyfile(src, dest)
+    log('  notification: guest forwarding hook installed')
+
+
 def step_display_names(tree):
     """User-visible store name literals in host code -> AppNextStore.
     Functional identifiers (builtinSideStore, folder names, bundle
@@ -606,10 +627,17 @@ def main():
     ap.add_argument('--assets', required=True, help='appnext/assets dir')
     ap.add_argument('--patch', required=True)
     ap.add_argument('--hostsign', required=True)
+    ap.add_argument('--jithelper', required=True,
+                    help='appnext/jithelper dir')
+    ap.add_argument('--stikjit-xcframework', required=True,
+                    help='pinned StikJIT.xcframework fetched by CI')
     ap.add_argument('--version', required=True)
     args = ap.parse_args()
     step_patch(args.tree, args.patch)
     step_hostsign(args.tree, args.hostsign)
+    step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
+             fail, log)
+    step_notification(args.tree, args.hostsign)
     step_display_names(args.tree)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
