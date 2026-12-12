@@ -72,18 +72,10 @@ index 48fc96d..575a13d 100644
          @"PayloadType": @"Configuration",
          @"PayloadUUID": @"345097fb-d4f7-4a34-ab90-2e3f1ad62eed",
 diff --git a/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift b/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
-index f6e7418..1623249 100644
+index f6e7418..f24d20e 100644
 --- a/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
 +++ b/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
-@@ -158,13 +158,13 @@ extension LCUtils {
-     public static func getStoreName() -> String {
-         switch LCUtils.store() {
-         case .AltStore:
--            return "AltStore"
-+            return "AppNext"
-         case .SideStore:
--            return "SideStore"
-+            return "AppNext"
+@@ -164,7 +164,7 @@ extension LCUtils {
          case .ADP:
              return "ADP"
          default:
@@ -163,7 +155,7 @@ index f6e7418..1623249 100644
              await UIApplication.shared.open(launchURL)
          } else if jitEnabler == .SideStore {
 -            onServerMessage?("JIT acquisition will continue in SideStore.")
-+            onServerMessage?("JITの取得はAppNextストアで続行されます。")
++            onServerMessage?("JITの取得はSideStoreで続行されます。")
              let launchURL = URL(string: "sidestore://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)")!
              await UIApplication.shared.open(launchURL)
          }
@@ -196,7 +188,7 @@ index ef7cd69..626e6f1 100644
                  Text("lc.settings.multiLCInstall".loc)
              }
 diff --git a/SideStoreSupport/SideStoreHooks.m b/SideStoreSupport/SideStoreHooks.m
-index 8541a3a..b68b884 100644
+index 8541a3a..21d287c 100644
 --- a/SideStoreSupport/SideStoreHooks.m
 +++ b/SideStoreSupport/SideStoreHooks.m
 @@ -9,6 +9,8 @@
@@ -208,34 +200,23 @@ index 8541a3a..b68b884 100644
  @import UserNotifications;
  @import UIKit;
  
-@@ -76,11 +77,18 @@ static id SSSceneObserver;
+@@ -76,6 +78,8 @@ static id SSSceneObserver;
  }
  
  - (NSString*)hook_altstoreAppGroup {
--    return LCSharedUtils.appGroupID;
-+    // AppNext 1.1.0 (from StickContainer 12.0.1 patch 0018): match
-+    // hook_baseAltStoreAppGroupID. The builtin store is AltStore, so
-+    // present its real app group as an AltServer install would. The
-+    // matching container is emulated by the NSFileManager hook below.
-+    return @"group.com.rileytestut.AltStore";
++    // AppNext 1.3.0: builtin store is SideStore (Beta) again, so
++    // use the real shared app group exactly as upstream does.
+     return LCSharedUtils.appGroupID;
  }
  
- + (NSString*)hook_baseAltStoreAppGroupID {
--    return @"group.com.SideStore.SideStore";
-+    // AppNext 1.1.0 (patch 0018): upstream returns the SideStore
-+    // group here, which sends AltStore's app-group migration to a
-+    // container that does not exist for it (EINVAL on first launch).
-+    return @"group.com.rileytestut.AltStore";
- }
- 
- + (NSBundle*)hook_activeBundle {
-@@ -96,11 +104,114 @@ static id SSSceneObserver;
+@@ -96,11 +100,92 @@ static id SSSceneObserver;
  
  @end
  
-+// AppNext 1.1.0: rebrand display strings at the localization layer so
-+// code-embedded keys (whose English source text mentions the upstream
-+// store/container names) also read as AppNext. URLs are left untouched.
++// AppNext 1.3.0: rebrand display strings at the localization layer.
++// The builtin store keeps its SideStore name; only the container
++// name becomes AppNext and AltStore mentions become SideStore.
++// URLs are left untouched.
 +static NSString *SSRebrandDisplayString(NSString *text) {
 +    if (![text isKindOfClass:NSString.class] || text.length == 0) return text;
 +    if (![text containsString:@"AltStore"] && ![text containsString:@"SideStore"] &&
@@ -253,8 +234,7 @@ index 8541a3a..b68b884 100644
 +        NSString *chunk = [text substringWithRange:NSMakeRange(pos, match.range.location - pos)];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
-+        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNext"];
-+        chunk = [chunk stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNext"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"AltStore" withString:@"SideStore"];
 +        [result appendString:chunk];
 +        [result appendString:[text substringWithRange:match.range]];
 +        pos = match.range.location + match.range.length;
@@ -262,8 +242,7 @@ index 8541a3a..b68b884 100644
 +    NSString *tail = [text substringFromIndex:pos];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
-+    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNext"];
-+    tail = [tail stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNext"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"AltStore" withString:@"SideStore"];
 +    [result appendString:tail];
 +    return result;
 +}
@@ -315,27 +294,6 @@ index 8541a3a..b68b884 100644
 +
 +@end
 +
-+@implementation NSFileManager(SideStoreHooks)
-+
-+- (nullable NSURL *)hook_containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
-+    if ([groupIdentifier isEqualToString:@"group.io.altstore.AltStore"] || [groupIdentifier isEqualToString:@"group.com.rileytestut.AltStore"]) {
-+        // Emulate the app group container an AltServer install would
-+        // have: a dedicated directory inside the store's data area,
-+        // distinct from Library/Application Support. Without this,
-+        // AltStore's first-launch migration targets its own legacy
-+        // Apps directory and fails with EINVAL ("Unable to Launch").
-+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"AppGroup/%@", groupIdentifier]];
-+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-+        return [NSURL fileURLWithPath:dir isDirectory:YES];
-+    }
-+    if ([groupIdentifier isEqualToString:[NSClassFromString(@"LCSharedUtils") appGroupID]] && NSUserDefaults.lcAppGroupPath.length > 0) {
-+        return [NSURL fileURLWithPath:NSUserDefaults.lcAppGroupPath isDirectory:YES];
-+    }
-+    return [self hook_containerURLForSecurityApplicationGroupIdentifier:groupIdentifier];
-+}
-+
-+@end
-+
  NSURL* SideStoreSource_hook_altStoreSourceURL(id self, SEL cmd) {
      static NSURL* sourceURL = nil;
      static dispatch_once_t onceToken;
@@ -345,7 +303,7 @@ index 8541a3a..b68b884 100644
      });
      return sourceURL;
  }
-@@ -153,7 +267,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -153,7 +238,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
      uname(&systemInfo);
      
      bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
@@ -354,255 +312,771 @@ index 8541a3a..b68b884 100644
  
      UILabel* versionLabel = [UILabel new];
      versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-@@ -196,13 +310,254 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -196,13 +281,770 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
  }
  
  
-+// AppNext 1.1.0: the two functions below come from StickContainer
-+// 12.0.1 (patch 0018), restored there from the old line. Together with
-+// the app-group spoofing above they are what made the builtin
-+// store work on-device: the pairing file is seeded into the
-+// keychain item AltStore's Remote AltServer reads, and the
-+// Remote AltServer (pairing file + LocalDevVPN) is preferred
-+// so installs and refreshes never look for a Wi-Fi AltServer.
++// AppNext 1.3.0: pairing file seeding for the builtin SideStore.
++// SideStore (Beta) reads pairing files from its own Documents folder
++// (PairingFile_RemoteRP.plist / PairingFile_Lockdown.plist), not from
++// the AltStore Classic keychain slot, so seed the file itself. The
++// host folder (Documents/ペアリングファイル, shared with StikDebug and
++// the host-side AppNext store) is the source; a newer pairing file
++// created inside SideStore is copied back so both sides stay in sync.
++static NSString *SSPairingFileNameForData(NSData *data) {
++    NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data
++        options:0 format:nil error:nil];
++    if (![plist isKindOfClass:NSDictionary.class]) return nil;
++    if (plist[@"private_key"]) return @"PairingFile_RemoteRP.plist";
++    if (plist[@"UDID"]) return @"PairingFile_Lockdown.plist";
++    return nil;
++}
++
 +static void SSSeedPairingFileSync(void) {
-+    // Find the newest valid pairing file in the host's pairing folder
-+    // (kept in sync with the StikDebug guest by LCPairingFileSync).
-+    // Guest home is <container>/Documents/SideStore; host Documents is its parent.
++    if ([NSUserDefaults.standardUserDefaults boolForKey:@"isPairingReset"]) return;
++    // Guest home is <container>/Documents/SideStore; host Documents is
++    // its parent, and SideStore's Documents is <guest home>/Documents.
 +    NSString *hostDocs = NSHomeDirectory().stringByDeletingLastPathComponent;
-+    NSData *bestData = nil;
-+    NSDate *bestDate = nil;
-+    // Current folder name, plus the pre-7.4.1 name for migration.
++    NSString *guestDocs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
++    [NSFileManager.defaultManager createDirectoryAtPath:guestDocs
++        withIntermediateDirectories:YES attributes:nil error:nil];
++    NSString *pinnedName = [[NSUserDefaults alloc]
++        initWithSuiteName:LCSharedUtils.appGroupID]
++        stringForKey:@"ACPPairingFilePinnedName"];
++
++    // Newest valid pairing file per kind in the host folders.
++    NSMutableDictionary<NSString *, NSData *> *bestData = [NSMutableDictionary dictionary];
++    NSMutableDictionary<NSString *, NSDate *> *bestDate = [NSMutableDictionary dictionary];
 +    for (NSString *dirName in @[@"ペアリングファイル", @"AltContainerPairing"]) {
 +        NSString *dir = [hostDocs stringByAppendingPathComponent:dirName];
-+        NSArray<NSString *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
++        NSArray<NSString *> *files = [NSFileManager.defaultManager
++            contentsOfDirectoryAtPath:dir error:nil];
 +        for (NSString *name in files) {
-+            if (![name.pathExtension.lowercaseString isEqualToString:@"plist"]) continue;
++            if (![name.pathExtension.lowercaseString isEqualToString:@"plist"] &&
++                ![name.pathExtension.lowercaseString isEqualToString:@"mobiledevicepairing"]) continue;
 +            NSString *path = [dir stringByAppendingPathComponent:name];
-+            NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
-+            NSDate *mtime = attrs[NSFileModificationDate] ?: [NSDate distantPast];
-+            if (bestDate && [mtime compare:bestDate] != NSOrderedDescending) continue;
 +            NSData *data = [NSData dataWithContentsOfFile:path];
-+            if (!data) continue;
-+            // Mirror AltStore's own import validation: a plist carrying a
-+            // lockdown UDID or an RP-pairing private_key.
-+            NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
-+            if (![plist isKindOfClass:NSDictionary.class]) continue;
-+            if (!plist[@"UDID"] && !plist[@"private_key"]) continue;
-+            bestData = data;
-+            bestDate = mtime;
-+        }
-+    }
-+    // AltContainerPlus: a pairing file the user explicitly imported
-+    // (e.g. created by LL Pair and uploaded in AltContainer's Settings)
-+    // is pinned by name in the shared defaults. A pinned file wins over
-+    // the date-based choice above and is applied to the keychain even
-+    // when the keychain item looks newer, so the store's Remote
-+    // AltServer pairing is exactly the file the user picked. The pin is
-+    // cleared once the keychain holds the pinned content.
-+    NSUserDefaults *sharedDefaults = nil;
-+    BOOL hasPin = NO;
-+    {
-+        NSString *suiteName = [NSClassFromString(@"LCSharedUtils") appGroupID];
-+        if (suiteName) {
-+            sharedDefaults = [[NSUserDefaults alloc] initWithSuiteName:suiteName];
-+        }
-+        NSString *pinnedName = [sharedDefaults stringForKey:@"ACPPairingFilePinnedName"];
-+        if (pinnedName.length) {
-+            for (NSString *dirName in @[@"ペアリングファイル", @"AltContainerPairing"]) {
-+                NSString *path = [[hostDocs stringByAppendingPathComponent:dirName] stringByAppendingPathComponent:pinnedName];
-+                NSData *data = [NSData dataWithContentsOfFile:path];
-+                if (!data) continue;
-+                NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
-+                if (![plist isKindOfClass:NSDictionary.class]) continue;
-+                if (!plist[@"UDID"] && !plist[@"private_key"]) continue;
-+                bestData = data;
-+                bestDate = [NSDate date];
-+                hasPin = YES;
-+                break;
-+            }
-+            if (!hasPin) {
-+                // The pinned file is gone or invalid; drop the stale pin.
-+                [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
++            NSString *destName = data ? SSPairingFileNameForData(data) : nil;
++            if (!destName) continue;
++            NSDate *date = [NSFileManager.defaultManager
++                attributesOfItemAtPath:path error:nil][NSFileModificationDate];
++            if ([name isEqualToString:pinnedName]) date = NSDate.distantFuture;
++            if (!bestDate[destName] || [date compare:bestDate[destName]] == NSOrderedDescending) {
++                bestData[destName] = data;
++                bestDate[destName] = date ?: NSDate.distantPast;
 +            }
 +        }
 +    }
-+    if (!bestData) return;
 +
-+    // Replace the stored pairing file only when the synced one is
-+    // newer, so a pairing created by the store itself is never
-+    // clobbered by an older StikDebug file (and vice versa).
++    for (NSString *destName in @[@"PairingFile_RemoteRP.plist",
++                                 @"PairingFile_Lockdown.plist"]) {
++        NSString *dest = [guestDocs stringByAppendingPathComponent:destName];
++        NSData *guestData = [NSData dataWithContentsOfFile:dest];
++        NSDate *guestDate = [NSFileManager.defaultManager
++            attributesOfItemAtPath:dest error:nil][NSFileModificationDate];
++        NSData *hostData = bestData[destName];
++        if (hostData && (!guestDate ||
++                [bestDate[destName] compare:guestDate] == NSOrderedDescending)) {
++            if (![hostData isEqualToData:guestData]) {
++                [hostData writeToFile:dest atomically:YES];
++                NSLog(@"[AppNext] pairing file seeded into SideStore: %@", destName);
++            }
++        } else if (guestData && SSPairingFileNameForData(guestData) &&
++                   (!bestDate[destName] ||
++                    [guestDate compare:bestDate[destName]] == NSOrderedDescending)) {
++            // Pairing was (re)done inside SideStore: mirror it back to
++            // the shared host folder for the host-side store/StikDebug.
++            NSString *hostDir = [hostDocs stringByAppendingPathComponent:@"ペアリングファイル"];
++            [NSFileManager.defaultManager createDirectoryAtPath:hostDir
++                withIntermediateDirectories:YES attributes:nil error:nil];
++            [guestData writeToFile:[hostDir stringByAppendingPathComponent:destName]
++                        atomically:YES];
++            NSLog(@"[AppNext] pairing file mirrored from SideStore: %@", destName);
++        }
++    }
++}
++
++// AppNext 1.3.0: certificate bridge for the builtin SideStore.
++//
++// Apple ID login happens only in SideStore (Beta). SideStore stores
++// the signing certificate in the keychain (accounts
++// signingCertificate / signingCertificatePassword, plus
++// importedCert_<serial>; the p12 password is the certificate serial
++// number). The keychain service name depends on whether
++// Bundle.Info.appbundleIdentifier was swizzled before its first use,
++// so both com.kdt.livecontainer and com.SideStore.SideStore are
++// checked (com.rileytestut.AltStore is read as a migration fallback
++// from the AltStore-builtin builds).
++//
++// On store launch and on every return to foreground this:
++//   - bridges the SideStore certificate to the host JIT-less
++//     placement (LCCertificateData / LCCertificatePassword in the
++//     app-group defaults) so JIT-less mode and the host-side
++//     AppNext store can use it;
++//   - seeds the SideStore slots from an existing host/imported
++//     certificate when SideStore has none, so signing in reuses the
++//     existing certificate instead of creating (and revoking) one;
++//   - imports certificate packages (.zip / .p12 / .mobileprovision)
++//     dropped into the AppNext Documents "証明書" folder, in
++//     SideStore's own storage format;
++//   - exports the current certificate to 証明書/Exported/
++//     SideStoreSigningCertificate.p12 (empty password unless
++//     export-password.txt is present). Dropping 証明書を削除.txt
++//     removes the certificate from the SideStore keychain slots.
++// Nothing here ever revokes a certificate.
++#import <dlfcn.h>
++
++static NSArray<NSString *> *SSCertKeychainServices(void) {
++    return @[@"com.kdt.livecontainer", @"com.SideStore.SideStore"];
++}
++static NSString *const SSCertLegacyKeychainService = @"com.rileytestut.AltStore";
++static BOOL SSCertScanInProgress = NO;
++static NSMutableSet<NSString *> *SSCertPromptedKeys = nil;
++
++static NSData *SSKeychainReadService(NSString *service, NSString *account) {
 +    NSDictionary *query = @{
 +        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-+        (__bridge id)kSecAttrService: @"com.rileytestut.AltStore.Local",
-+        (__bridge id)kSecAttrAccount: @"devicePairingFile",
++        (__bridge id)kSecAttrService: service,
++        (__bridge id)kSecAttrAccount: account,
++        (__bridge id)kSecAttrSynchronizable: (__bridge id)kSecAttrSynchronizableAny,
 +        (__bridge id)kSecReturnData: @YES,
-+        (__bridge id)kSecReturnAttributes: @YES,
 +        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
 +    };
 +    CFTypeRef result = NULL;
-+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) == errSecSuccess && result) {
-+        NSDictionary *item = (__bridge NSDictionary *)result;
-+        NSData *existing = item[(__bridge id)kSecValueData];
-+        NSDate *modified = item[(__bridge id)kSecAttrModificationDate];
-+        if ([existing isEqualToData:bestData]) {
-+            if (hasPin) {
-+                [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
-+            }
-+            CFRelease(result);
-+            return;
-+        }
-+        // A pinned (explicitly uploaded) file bypasses the date check.
-+        // So does an existing item that is not a valid pairing plist
-+        // at all (no UDID / private_key): it can never satisfy the
-+        // store's setup check, so keeping it just because it is newer
-+        // would block seeding forever (7.10.0).
-+        BOOL existingValid = NO;
-+        if ([existing isKindOfClass:NSData.class]) {
-+            NSDictionary *existingPlist = [NSPropertyListSerialization propertyListWithData:existing options:0 format:nil error:nil];
-+            existingValid = [existingPlist isKindOfClass:NSDictionary.class] && (existingPlist[@"UDID"] || existingPlist[@"private_key"]);
-+        }
-+        if (!hasPin && existingValid && modified && [bestDate compare:modified] != NSOrderedDescending) {
-+            CFRelease(result);
-+            return;
-+        }
-+        NSDictionary *search = @{
-+            (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-+            (__bridge id)kSecAttrService: @"com.rileytestut.AltStore.Local",
-+            (__bridge id)kSecAttrAccount: @"devicePairingFile",
-+        };
-+        NSDictionary *update = @{ (__bridge id)kSecValueData: bestData };
-+        SecItemUpdate((__bridge CFDictionaryRef)search, (__bridge CFDictionaryRef)update);
-+        if (hasPin) {
-+            [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
-+        }
-+        CFRelease(result);
-+        return;
++    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
++    if (status != errSecSuccess || !result) {
++        if (result) CFRelease(result);
++        return nil;
 +    }
-+    if (result) CFRelease(result);
-+    NSDictionary *add = @{
-+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-+        (__bridge id)kSecAttrService: @"com.rileytestut.AltStore.Local",
-+        (__bridge id)kSecAttrAccount: @"devicePairingFile",
-+        (__bridge id)kSecValueData: bestData,
-+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock,
-+    };
-+    SecItemAdd((__bridge CFDictionaryRef)add, NULL);
-+    if (hasPin) {
-+        [sharedDefaults removeObjectForKey:@"ACPPairingFilePinnedName"];
-+    }
++    NSData *data = (__bridge_transfer NSData *)result;
++    return [data isKindOfClass:NSData.class] ? data : nil;
 +}
 +
++static BOOL SSKeychainWriteService(NSString *service, NSString *account, NSData *data) {
++    NSDictionary *search = @{
++        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
++        (__bridge id)kSecAttrService: service,
++        (__bridge id)kSecAttrAccount: account,
++        (__bridge id)kSecAttrSynchronizable: (__bridge id)kSecAttrSynchronizableAny,
++    };
++    SecItemDelete((__bridge CFDictionaryRef)search);
++    if (!data) return YES;
++    NSDictionary *add = @{
++        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
++        (__bridge id)kSecAttrService: service,
++        (__bridge id)kSecAttrAccount: account,
++        (__bridge id)kSecValueData: data,
++        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock,
++        (__bridge id)kSecAttrSynchronizable: @YES,
++    };
++    return SecItemAdd((__bridge CFDictionaryRef)add, NULL) == errSecSuccess;
++}
 +
-+// AltContainerPlus: the on-device connection (Remote AltServer:
-+// pairing file + LocalDevVPN) is what lets the builtin store install
-+// and refresh apps — including AltContainer itself — without a
-+// computer. AltStore ships with it turned off, so enable it the first
-+// time the store launches, before the user has made an explicit
-+// choice either way (an explicit off in the store's settings is
-+// respected afterwards).
-+static void SSEnsureRemoteAltServerPreferred(void) {
-+    NSString *suiteName = nil;
-+    id appGroups = [NSBundle.mainBundle objectForInfoDictionaryKey:@"ALTAppGroups"];
-+    if ([appGroups isKindOfClass:NSArray.class]) {
-+        for (id group in (NSArray *)appGroups) {
-+            if ([group isKindOfClass:NSString.class] && [group containsString:@"group.com.rileytestut.AltStore"]) {
-+                suiteName = group;
++static NSData *SSKeychainRead(NSString *account) {
++    for (NSString *service in SSCertKeychainServices()) {
++        NSData *data = SSKeychainReadService(service, account);
++        if (data.length) return data;
++    }
++    return SSKeychainReadService(SSCertLegacyKeychainService, account);
++}
++
++static BOOL SSKeychainWrite(NSString *account, NSData *data) {
++    BOOL ok = NO;
++    for (NSString *service in SSCertKeychainServices()) {
++        ok = SSKeychainWriteService(service, account, data) || ok;
++    }
++    if (!data) {
++        SSKeychainWriteService(SSCertLegacyKeychainService, account, nil);
++    }
++    return ok;
++}
++
++// ALTCertificate (AltSign) is used through the runtime so the stored
++// bytes are exactly what SideStore itself stores: a PKCS#12 encrypted
++// with the certificate serial number as its password. The interface
++// below only declares the selectors for the compiler; the runtime
++// class is AltSign's ALTCertificate, looked up by name.
++@interface AppNextALTCertificate : NSObject
++@property (nonatomic, copy) NSString *name;
++@property (nonatomic, copy) NSString *serialNumber;
++- (instancetype)initWithP12Data:(NSData *)p12Data password:(NSString *)password;
++- (NSData *)p12Data;
++- (NSData *)encryptedP12DataWithPassword:(NSString *)password;
++@end
++
++static AppNextALTCertificate *SSCertificateFromP12(NSData *data, NSString *password) {
++    Class cls = NSClassFromString(@"ALTCertificate");
++    if (!cls || !data.length) return nil;
++    AppNextALTCertificate *cert = [[cls alloc] initWithP12Data:data password:password];
++    return cert;
++}
++
++static NSString *SSCertificateSerial(AppNextALTCertificate *cert) {
++    NSString *serial = [cert serialNumber];
++    return [serial isKindOfClass:NSString.class] ? serial : nil;
++}
++
++// The certificate SideStore currently holds, whichever keychain
++// service name it landed under. Password candidates cover the
++// SideStore format (serial number), the legacy unencrypted format,
++// and the stored password slot.
++static AppNextALTCertificate *SSReadStoreCertificate(void) {
++    NSMutableArray<NSString *> *services =
++        [SSCertKeychainServices() mutableCopy];
++    [services addObject:SSCertLegacyKeychainService];
++    for (NSString *service in services) {
++        NSData *data = SSKeychainReadService(service, @"signingCertificate");
++        if (!data.length) continue;
++        NSData *passwordData = SSKeychainReadService(
++            service, @"signingCertificatePassword");
++        NSString *storedPassword = passwordData.length
++            ? [[NSString alloc] initWithData:passwordData
++                                    encoding:NSUTF8StringEncoding]
++            : nil;
++        NSMutableArray *candidates = [NSMutableArray array];
++        if (storedPassword.length) [candidates addObject:storedPassword];
++        [candidates addObject:@""];
++        [candidates addObject:NSNull.null];
++        for (id candidate in candidates) {
++            NSString *password = [candidate isKindOfClass:NSString.class]
++                ? candidate : nil;
++            AppNextALTCertificate *cert = SSCertificateFromP12(data, password);
++            if (SSCertificateSerial(cert).length) return cert;
++        }
++    }
++    return nil;
++}
++
++// Store a certificate in SideStore's own format (p12 password =
++// serial number) under both candidate services, so SideStore finds
++// and reuses it on sign-in instead of creating a new certificate.
++static BOOL SSWriteStoreCertificate(AppNextALTCertificate *cert) {
++    NSString *serial = SSCertificateSerial(cert);
++    if (!serial.length) return NO;
++    NSData *stored = [cert encryptedP12DataWithPassword:serial];
++    if (!stored.length) return NO;
++    BOOL ok = SSKeychainWrite(@"signingCertificate", stored);
++    SSKeychainWrite(@"signingCertificatePassword",
++                    [serial dataUsingEncoding:NSUTF8StringEncoding]);
++    SSKeychainWrite([@"importedCert_" stringByAppendingString:serial], stored);
++    return ok;
++}
++
++// Place the certificate where the host's JIT-less mode and the
++// host-side AppNext store read it (app-group defaults).
++static void SSBridgeCertificateToHost(AppNextALTCertificate *cert) {
++    NSData *p12 = [cert p12Data];
++    if (!p12.length) return;
++    NSUserDefaults *defaults = [[NSUserDefaults alloc]
++        initWithSuiteName:LCSharedUtils.appGroupID];
++    [defaults setObject:p12 forKey:@"LCCertificateData"];
++    [defaults setObject:@"" forKey:@"LCCertificatePassword"];
++    [defaults setObject:NSDate.date forKey:@"LCCertificateUpdateDate"];
++    [NSUserDefaults.standardUserDefaults setObject:@""
++                                            forKey:@"LCCertificatePassword"];
++    NSLog(@"[AppNext] SideStore certificate bridged to host: %@",
++          SSCertificateSerial(cert));
++}
++
++// If SideStore has no certificate yet but the host JIT-less
++// placement does (imported or extracted earlier), seed SideStore
++// with it so the next sign-in reuses the existing certificate.
++static AppNextALTCertificate *SSSeedStoreCertificateFromHost(void) {
++    NSUserDefaults *defaults = [[NSUserDefaults alloc]
++        initWithSuiteName:LCSharedUtils.appGroupID];
++    NSData *data = [defaults objectForKey:@"LCCertificateData"];
++    if (![data isKindOfClass:NSData.class] || !data.length) return nil;
++    NSString *password = [defaults objectForKey:@"LCCertificatePassword"];
++    if (![password isKindOfClass:NSString.class]) password = nil;
++    AppNextALTCertificate *cert = SSCertificateFromP12(data, password);
++    if (!SSCertificateSerial(cert).length) {
++        cert = SSCertificateFromP12(data, @"");
++    }
++    if (!SSCertificateSerial(cert).length) {
++        cert = SSCertificateFromP12(data, nil);
++    }
++    if (SSCertificateSerial(cert).length && SSWriteStoreCertificate(cert)) {
++        NSLog(@"[AppNext] host certificate seeded into SideStore: %@",
++              SSCertificateSerial(cert));
++        return cert;
++    }
++    return nil;
++}
++
++// Minimal ZIP reader (stored + raw-deflate entries) for certificate
++// packages; returns @{entryName: NSData} for the extensions we care
++// about. Decompression uses libcompression via dlopen so no new link
++// dependency is introduced.
++static NSDictionary<NSString *, NSData *> *SSZipEntries(NSData *zipData) {
++    NSMutableDictionary *entries = [NSMutableDictionary dictionary];
++    const uint8_t *bytes = zipData.bytes;
++    NSUInteger length = zipData.length;
++    if (length < 22) return entries;
++    // Find End Of Central Directory.
++    NSInteger eocd = -1;
++    for (NSInteger i = (NSInteger)length - 22; i >= 0 && i >= (NSInteger)length - 22 - 65536; i--) {
++        if (bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x05 && bytes[i + 3] == 0x06) {
++            eocd = i;
++            break;
++        }
++    }
++    if (eocd < 0) return entries;
++    uint16_t count = bytes[eocd + 10] | (bytes[eocd + 11] << 8);
++    uint32_t cdOffset = bytes[eocd + 16] | (bytes[eocd + 17] << 8) |
++                        (bytes[eocd + 18] << 16) | ((uint32_t)bytes[eocd + 19] << 24);
++    typedef size_t (*SSCompressionDecodeFn)(uint8_t *, size_t, const uint8_t *, size_t, void *, int);
++    typedef size_t (*SSCompressionScratchFn)(int);
++    static SSCompressionDecodeFn decodeFn = NULL;
++    static SSCompressionScratchFn scratchFn = NULL;
++    static dispatch_once_t onceToken;
++    dispatch_once(&onceToken, ^{
++        void *handle = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
++        if (handle) {
++            decodeFn = (SSCompressionDecodeFn)dlsym(handle, "compression_decode_buffer");
++            scratchFn = (SSCompressionScratchFn)dlsym(handle, "compression_decode_scratch_buffer_size");
++        }
++    });
++    NSUInteger pos = cdOffset;
++    for (uint16_t n = 0; n < count; n++) {
++        if (pos + 46 > length) break;
++        if (!(bytes[pos] == 0x50 && bytes[pos + 1] == 0x4B && bytes[pos + 2] == 0x01 && bytes[pos + 3] == 0x02)) break;
++        uint16_t method = bytes[pos + 10] | (bytes[pos + 11] << 8);
++        uint32_t compSize = bytes[pos + 20] | (bytes[pos + 21] << 8) |
++                            (bytes[pos + 22] << 16) | ((uint32_t)bytes[pos + 23] << 24);
++        uint32_t rawSize = bytes[pos + 24] | (bytes[pos + 25] << 8) |
++                           (bytes[pos + 26] << 16) | ((uint32_t)bytes[pos + 27] << 24);
++        uint16_t nameLen = bytes[pos + 28] | (bytes[pos + 29] << 8);
++        uint16_t extraLen = bytes[pos + 30] | (bytes[pos + 31] << 8);
++        uint16_t commentLen = bytes[pos + 32] | (bytes[pos + 33] << 8);
++        uint32_t localOffset = bytes[pos + 42] | (bytes[pos + 43] << 8) |
++                               (bytes[pos + 44] << 16) | ((uint32_t)bytes[pos + 45] << 24);
++        NSString *name = nil;
++        if (pos + 46 + nameLen <= length) {
++            name = [[NSString alloc] initWithBytes:bytes + pos + 46 length:nameLen encoding:NSUTF8StringEncoding];
++        }
++        pos += 46 + nameLen + extraLen + commentLen;
++        if (!name.length || rawSize == 0 || rawSize > 64 * 1024 * 1024) continue;
++        NSString *ext = name.pathExtension.lowercaseString;
++        if (![@[@"p12", @"pfx", @"mobileprovision", @"txt"] containsObject:ext]) continue;
++        if (localOffset + 30 > length) continue;
++        if (!(bytes[localOffset] == 0x50 && bytes[localOffset + 1] == 0x4B &&
++              bytes[localOffset + 2] == 0x03 && bytes[localOffset + 3] == 0x04)) continue;
++        uint16_t localNameLen = bytes[localOffset + 26] | (bytes[localOffset + 27] << 8);
++        uint16_t localExtraLen = bytes[localOffset + 28] | (bytes[localOffset + 29] << 8);
++        NSUInteger dataOffset = localOffset + 30 + localNameLen + localExtraLen;
++        if (dataOffset + compSize > length) continue;
++        NSData *entryData = nil;
++        if (method == 0) {
++            entryData = [NSData dataWithBytes:bytes + dataOffset length:compSize];
++        } else if (method == 8 && decodeFn) {
++            NSMutableData *out = [NSMutableData dataWithLength:rawSize];
++            void *scratch = NULL;
++            if (scratchFn) {
++                size_t scratchSize = scratchFn(0x205); // COMPRESSION_ZLIB
++                if (scratchSize) scratch = malloc(scratchSize);
++            }
++            size_t written = decodeFn(out.mutableBytes, rawSize, bytes + dataOffset, compSize, scratch, 0x205);
++            if (scratch) free(scratch);
++            if (written == rawSize) entryData = out;
++        }
++        if (entryData) entries[name.lastPathComponent] = entryData;
++    }
++    return entries;
++}
++
++static NSArray<NSString *> *SSPasswordCandidatesFromText(NSData *data) {
++    if (!data.length || data.length > 4096) return @[];
++    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
++    if (!text) return @[];
++    NSMutableArray *candidates = [NSMutableArray array];
++    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
++        NSString *trimmed = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
++        if (!trimmed.length) continue;
++        [candidates addObject:trimmed];
++        NSRange colon = [trimmed rangeOfString:@":"];
++        if (colon.location != NSNotFound && colon.location + 1 < trimmed.length) {
++            NSString *tail = [[trimmed substringFromIndex:colon.location + 1]
++                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
++            if (tail.length) [candidates addObject:tail];
++        }
++        break; // first non-empty line only, as in the old store
++    }
++    return candidates;
++}
++
++static NSDictionary *SSProfileInfo(NSData *data) {
++    if (!data.length) return nil;
++    NSString *text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
++    NSRange start = [text rangeOfString:@"<?xml"];
++    NSRange end = [text rangeOfString:@"</plist>"];
++    if (start.location == NSNotFound || end.location == NSNotFound) return nil;
++    NSString *xml = [text substringWithRange:NSMakeRange(start.location, end.location + 8 - start.location)];
++    NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:
++        [xml dataUsingEncoding:NSISOLatin1StringEncoding] options:0 format:nil error:nil];
++    return [plist isKindOfClass:NSDictionary.class] ? plist : nil;
++}
++
++static UIViewController *SSTopViewController(void) {
++    UIWindow *window = nil;
++    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
++        if (![scene isKindOfClass:UIWindowScene.class]) continue;
++        for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
++            if (candidate.isKeyWindow) { window = candidate; break; }
++        }
++        if (window) break;
++    }
++    UIViewController *vc = window.rootViewController;
++    while (vc.presentedViewController) vc = vc.presentedViewController;
++    return vc;
++}
++
++static void SSPresentCertAlert(NSString *title, NSString *message) {
++    dispatch_async(dispatch_get_main_queue(), ^{
++        UIViewController *vc = SSTopViewController();
++        if (!vc) return;
++        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
++            message:message preferredStyle:UIAlertControllerStyleAlert];
++        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
++        [vc presentViewController:alert animated:YES completion:nil];
++    });
++}
++
++static void SSCertificateImportScan(void);
++
++static void SSPromptCertificatePassword(NSData *p12Data, NSString *sourceName, NSString *promptKey) {
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
++                   dispatch_get_main_queue(), ^{
++        UIViewController *vc = SSTopViewController();
++        if (!vc) return;
++        UIAlertController *alert = [UIAlertController
++            alertControllerWithTitle:@"証明書のパスワード"
++            message:[NSString stringWithFormat:@"%@ を開くパスワードを入力してください。", sourceName]
++            preferredStyle:UIAlertControllerStyleAlert];
++        [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
++            textField.placeholder = @"Password";
++            textField.autocorrectionType = UITextAutocorrectionTypeNo;
++            textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
++        }];
++        [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル"
++            style:UIAlertActionStyleCancel handler:nil]];
++        __weak UIAlertController *weakAlert = alert;
++        [alert addAction:[UIAlertAction actionWithTitle:@"取り込む"
++            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
++                NSString *password = weakAlert.textFields.firstObject.text ?: @"";
++                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++                    AppNextALTCertificate *cert = SSCertificateFromP12(p12Data, password);
++                    if (!cert) {
++                        [SSCertPromptedKeys removeObject:promptKey];
++                        SSPresentCertAlert(@"証明書を取り込めませんでした",
++                            @"パスワードが違うか、証明書が壊れています。");
++                        return;
++                    }
++                    NSString *serial = SSCertificateSerial(cert);
++                    if (serial.length && SSWriteStoreCertificate(cert)) {
++                        SSBridgeCertificateToHost(cert);
++                        SSPresentCertAlert(@"証明書を取り込みました",
++                            [NSString stringWithFormat:
++                                @"シリアル番号 %@ の証明書を内蔵ストアに取り込みました。"
++                                 "証明書を発行したチームのApple IDでサインインすると使われます。",
++                                serial]);
++                    }
++                });
++            }]];
++        [vc presentViewController:alert animated:YES completion:nil];
++    });
++}
++
++static void SSCertificateImportScan(void) {
++    if (SSCertScanInProgress) return;
++    SSCertScanInProgress = YES;
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++        NSFileManager *fm = NSFileManager.defaultManager;
++        // Guest home is <container>/Documents/SideStore; its parent is
++        // the host Documents folder the Files app shows for AppNext.
++        NSString *guestHome = NSHomeDirectory();
++        NSString *hostDocs = guestHome.stringByDeletingLastPathComponent;
++        NSString *certDir = [hostDocs stringByAppendingPathComponent:@"証明書"];
++        NSString *appGroupDir = [guestHome stringByAppendingPathComponent:
++            @"AppGroup/group.com.SideStore.SideStore"];
++        [fm createDirectoryAtPath:certDir withIntermediateDirectories:YES attributes:nil error:nil];
++        [fm createDirectoryAtPath:appGroupDir withIntermediateDirectories:YES attributes:nil error:nil];
++
++        NSString *readmePath = [certDir stringByAppendingPathComponent:@"使い方.txt"];
++        if (![fm fileExistsAtPath:readmePath]) {
++            NSString *readme =
++                @"AppNext 内蔵ストアへの証明書の取り込み方\n\n"
++                @"1. E-Sign の証明書パッケージ（.zip）、または .p12 ファイルをこの「証明書」フォルダに入れてください。\n"
++                @"   .mobileprovision があれば一緒に入れてください。パスワードはパッケージ内の .txt から自動で読みます。\n"
++                @"   単体 SideStore からエクスポートした .p12 も同じ方法で取り込めます。\n"
++                @"2. AppNext の内蔵ストアを開き直す（または前面に戻す）と自動で取り込みます。\n"
++                @"   結果はこのフォルダの「取り込み結果.txt」に書かれます。\n"
++                @"3. 証明書を発行したチームの Apple ID で内蔵ストアにサインインすると、その証明書で署名・リフレッシュされます。\n"
++                @"   別のチームの証明書は、サインイン中の Apple ID では使えません。\n"
++                @"4. 取り込んだ証明書を消すときは、このフォルダに「証明書を削除.txt」という名前のファイルを作ってストアを開き直してください。\n"
++                @"5. 現在の証明書は Exported フォルダに SideStoreSigningCertificate.p12 として書き出されます。\n"
++                @"   パスワードを付けたい場合は export-password.txt にパスワードを書いてください（無ければ空パスワード）。\n";
++            [readme writeToFile:readmePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
++        }
++
++        NSMutableArray<NSString *> *statusLines = [NSMutableArray array];
++        NSString *statePath = [appGroupDir stringByAppendingPathComponent:@"imported-certificate-state.json"];
++        NSMutableDictionary *state = [NSMutableDictionary dictionary];
++        NSData *stateData = [NSData dataWithContentsOfFile:statePath];
++        if (stateData) {
++            NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:stateData options:0 error:nil];
++            if ([parsed isKindOfClass:NSDictionary.class]) [state addEntriesFromDictionary:parsed];
++        }
++
++        // Explicit removal trigger.
++        for (NSString *trigger in @[@"証明書を削除.txt", @"DELETE-CERTIFICATE.txt"]) {
++            NSString *triggerPath = [certDir stringByAppendingPathComponent:trigger];
++            if ([fm fileExistsAtPath:triggerPath]) {
++                SSKeychainWrite(@"signingCertificate", nil);
++                SSKeychainWrite(@"signingCertificatePassword", nil);
++                [state removeObjectForKey:@"serial"];
++                [state removeObjectForKey:@"exportSerial"];
++                [fm removeItemAtPath:triggerPath error:nil];
++                [statusLines addObject:@"取り込んだ証明書を削除しました。"];
++                SSPresentCertAlert(@"証明書を削除しました",
++                    @"内蔵ストアの署名証明書を削除しました。次回サインイン時に新しい証明書が作られます。");
 +                break;
 +            }
 +        }
-+    }
-+    if (!suiteName) {
-+        suiteName = @"group.com.rileytestut.AltStore";
-+    }
-+    NSUserDefaults *shared = [[NSUserDefaults alloc] initWithSuiteName:suiteName];
-+    if ([shared objectForKey:@"prefersRemoteAltServer"] == nil) {
-+        [shared setBool:YES forKey:@"prefersRemoteAltServer"];
-+    }
-+}
 +
-+// AppNext 1.1.0: the builtin store's default source must be the
-+// AppNext source only. AltStore 2.3.3 bakes its official source URL
-+// (cdn.altstore.io/.../sources.json) into a Swift static with no ObjC
-+// accessor to hook, so redirect that one request (and the upstream
-+// LiveContainer source URL, if ever requested) to the AppNext source.
-+// The stored source entry keeps its identifier; its content (name,
-+// news, apps) becomes the AppNext source's, so no upstream-branded
-+// news appears. Other requests are untouched.
-+static NSString *const SSAppNextSourceURLString =
-+    @"https://raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json";
-+static NSString *const SSAppNextRedirectHandledKey = @"AppNextSourceRedirectHandled";
-+
-+@interface AppNextSourceRedirectProtocol : NSURLProtocol
-+@property (nonatomic, strong) NSURLSessionDataTask *task;
-+@end
-+
-+@implementation AppNextSourceRedirectProtocol
-+
-++ (BOOL)canInitWithRequest:(NSURLRequest *)request {
-+    if ([NSURLProtocol propertyForKey:SSAppNextRedirectHandledKey inRequest:request]) {
-+        return NO;
-+    }
-+    NSURL *url = request.URL;
-+    if (!url) return NO;
-+    if ([url.host isEqualToString:@"cdn.altstore.io"] &&
-+        [url.path isEqualToString:@"/file/altstore/altstore/sources.json"]) {
-+        return YES;
-+    }
-+    if ([url.host isEqualToString:@"github.com"] &&
-+        [url.path hasSuffix:@"/apps_ss_lc.json"]) {
-+        return YES;
-+    }
-+    return NO;
-+}
-+
-++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
-+    return request;
-+}
-+
-+- (void)startLoading {
-+    NSMutableURLRequest *redirected = [self.request mutableCopy];
-+    redirected.URL = [NSURL URLWithString:SSAppNextSourceURLString];
-+    [NSURLProtocol setProperty:@YES forKey:SSAppNextRedirectHandledKey inRequest:redirected];
-+    __weak typeof(self) weakSelf = self;
-+    self.task = [NSURLSession.sharedSession dataTaskWithRequest:redirected
-+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-+            typeof(self) strongSelf = weakSelf;
-+            if (!strongSelf) return;
-+            id<NSURLProtocolClient> client = strongSelf.client;
-+            if (error) {
-+                [client URLProtocol:strongSelf didFailWithError:error];
-+                return;
++        // Collect candidate files.
++        NSMutableArray<NSDictionary *> *p12Candidates = [NSMutableArray array]; // {name,data,mtime}
++        NSMutableArray<NSDictionary *> *profiles = [NSMutableArray array];
++        NSMutableArray<NSString *> *passwords = [NSMutableArray array];
++        NSArray<NSString *> *scanDirs = @[
++            certDir,
++            [hostDocs stringByAppendingPathComponent:@"Certificates"],
++            hostDocs,
++            [guestHome stringByAppendingPathComponent:@"Documents"],
++        ];
++        NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
++        for (NSString *dir in scanDirs) {
++            BOOL recursive = [dir isEqualToString:certDir] ||
++                             [dir hasSuffix:@"Certificates"];
++            NSArray<NSString *> *names = recursive
++                ? [fm subpathsAtPath:dir]
++                : [fm contentsOfDirectoryAtPath:dir error:nil];
++            for (NSString *name in names) {
++                NSString *path = [dir stringByAppendingPathComponent:name];
++                if ([seenPaths containsObject:path]) continue;
++                [seenPaths addObject:path];
++                BOOL isDir = NO;
++                if (![fm fileExistsAtPath:path isDirectory:&isDir] || isDir) continue;
++                if ([name hasPrefix:@"Exported/"]) continue;
++                NSString *ext = name.pathExtension.lowercaseString;
++                NSDate *mtime = [fm attributesOfItemAtPath:path error:nil][NSFileModificationDate]
++                                ?: NSDate.distantPast;
++                if ([ext isEqualToString:@"zip"]) {
++                    NSDictionary *entries = SSZipEntries([NSData dataWithContentsOfFile:path]);
++                    for (NSString *entryName in entries) {
++                        NSData *data = entries[entryName];
++                        NSString *entryExt = entryName.pathExtension.lowercaseString;
++                        if ([entryExt isEqualToString:@"p12"] || [entryExt isEqualToString:@"pfx"]) {
++                            [p12Candidates addObject:@{@"name": [NSString stringWithFormat:@"%@/%@", name.lastPathComponent, entryName],
++                                                        @"data": data, @"mtime": mtime}];
++                        } else if ([entryExt isEqualToString:@"mobileprovision"]) {
++                            [profiles addObject:@{@"name": entryName, @"data": data}];
++                        } else if ([entryExt isEqualToString:@"txt"]) {
++                            [passwords addObjectsFromArray:SSPasswordCandidatesFromText(data)];
++                        }
++                    }
++                } else if ([ext isEqualToString:@"p12"] || [ext isEqualToString:@"pfx"]) {
++                    NSData *data = [NSData dataWithContentsOfFile:path];
++                    if (data) [p12Candidates addObject:@{@"name": name.lastPathComponent,
++                                                          @"data": data, @"mtime": mtime}];
++                } else if ([ext isEqualToString:@"mobileprovision"]) {
++                    NSData *data = [NSData dataWithContentsOfFile:path];
++                    if (data) [profiles addObject:@{@"name": name.lastPathComponent, @"data": data}];
++                } else if ([ext isEqualToString:@"txt"] &&
++                           ![name.lastPathComponent isEqualToString:@"使い方.txt"] &&
++                           ![name.lastPathComponent isEqualToString:@"取り込み結果.txt"] &&
++                           ![name.lastPathComponent isEqualToString:@"export-password.txt"]) {
++                    [passwords addObjectsFromArray:
++                        SSPasswordCandidatesFromText([NSData dataWithContentsOfFile:path])];
++                }
 +            }
-+            [client URLProtocol:strongSelf didReceiveResponse:response
-+             cacheStoragePolicy:NSURLCacheStorageNotAllowed];
-+            if (data.length) {
-+                [client URLProtocol:strongSelf didLoadData:data];
-+            }
-+            [client URLProtocolDidFinishLoading:strongSelf];
++        }
++        [passwords addObject:@""];
++        NSMutableArray<NSString *> *uniquePasswords = [NSMutableArray array];
++        for (NSString *password in passwords) {
++            if (![uniquePasswords containsObject:password]) [uniquePasswords addObject:password];
++        }
++
++        // Newest candidate first; first one that opens wins.
++        [p12Candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
++            return [b[@"mtime"] compare:a[@"mtime"]];
 +        }];
-+    [self.task resume];
++        AppNextALTCertificate *importedCert = nil;
++        NSString *importedSource = nil;
++        NSDictionary *lockedCandidate = nil;
++        for (NSDictionary *candidate in p12Candidates) {
++            for (NSString *password in uniquePasswords) {
++                AppNextALTCertificate *cert = SSCertificateFromP12(candidate[@"data"], password);
++                if (cert) {
++                    importedCert = cert;
++                    importedSource = candidate[@"name"];
++                    break;
++                }
++            }
++            if (importedCert) break;
++            if (!lockedCandidate) lockedCandidate = candidate;
++        }
++
++        AppNextALTCertificate *currentCert = SSReadStoreCertificate();
++        NSString *currentSerial = SSCertificateSerial(currentCert);
++
++        if (importedCert) {
++            NSString *serial = SSCertificateSerial(importedCert);
++            NSString *certName = [importedCert name];
++            if (serial.length && [serial isEqualToString:currentSerial]) {
++                [statusLines addObject:[NSString stringWithFormat:
++                    @"証明書は取り込み済みです（%@、シリアル %@）。", importedSource, serial]];
++            } else if (serial.length && currentSerial.length &&
++                       [serial isEqualToString:state[@"serial"]]) {
++                // Already imported once; SideStore sign-in has since
++                // provided the current certificate. Keep that one.
++                [statusLines addObject:[NSString stringWithFormat:
++                    @"現在の証明書：シリアル %@（SideStoreのサインインで取得）。", currentSerial]];
++            } else if (serial.length) {
++                if (SSWriteStoreCertificate(importedCert)) {
++                    SSBridgeCertificateToHost(importedCert);
++                    currentCert = importedCert;
++                    currentSerial = serial;
++                    state[@"serial"] = serial;
++                    state[@"source"] = importedSource ?: @"";
++                    [statusLines addObject:[NSString stringWithFormat:
++                        @"証明書を取り込みました（%@%@、シリアル %@）。",
++                        importedSource,
++                        certName.length ? [NSString stringWithFormat:@"、%@", certName] : @"",
++                        serial]];
++                    SSPresentCertAlert(@"証明書を取り込みました",
++                        [NSString stringWithFormat:
++                            @"シリアル番号 %@ の証明書を内蔵ストアに取り込みました。"
++                             "証明書を発行したチームのApple IDでサインインすると使われます。",
++                            serial]);
++                } else {
++                    [statusLines addObject:@"証明書のキーチェーンへの保存に失敗しました。"];
++                }
++            }
++        } else if (lockedCandidate) {
++            [statusLines addObject:[NSString stringWithFormat:
++                @"%@ を開けませんでした。パスワード入りの .txt を一緒に置くか、入力画面でパスワードを入れてください。",
++                lockedCandidate[@"name"]]];
++            if (!SSCertPromptedKeys) SSCertPromptedKeys = [NSMutableSet set];
++            NSString *promptKey = [NSString stringWithFormat:@"%@-%lu",
++                lockedCandidate[@"name"], (unsigned long)[lockedCandidate[@"data"] length]];
++            if (![SSCertPromptedKeys containsObject:promptKey]) {
++                [SSCertPromptedKeys addObject:promptKey];
++                SSPromptCertificatePassword(lockedCandidate[@"data"],
++                                            lockedCandidate[@"name"], promptKey);
++            }
++        } else if (!statusLines.count) {
++            [statusLines addObject:currentSerial.length
++                ? [NSString stringWithFormat:@"現在の証明書：シリアル %@（取り込み待ちのファイルはありません）。", currentSerial]
++                : @"取り込み待ちの証明書ファイルはありません。"];
++        }
++
++        // Keep profiles for reference and report what was found.
++        if (profiles.count) {
++            NSString *profileDir = [appGroupDir stringByAppendingPathComponent:@"ImportedCertificates"];
++            [fm createDirectoryAtPath:profileDir withIntermediateDirectories:YES attributes:nil error:nil];
++            for (NSDictionary *profile in profiles) {
++                [profile[@"data"] writeToFile:[profileDir stringByAppendingPathComponent:profile[@"name"]]
++                                   atomically:YES];
++                NSDictionary *info = SSProfileInfo(profile[@"data"]);
++                NSString *appID = info[@"Entitlements"][@"application-identifier"];
++                NSDate *expiry = info[@"ExpirationDate"];
++                [statusLines addObject:[NSString stringWithFormat:
++                    @"プロファイル：%@%@%@",
++                    info[@"Name"] ?: profile[@"name"],
++                    appID.length ? [NSString stringWithFormat:@"（%@）", appID] : @"",
++                    expiry ? [NSString stringWithFormat:@"、期限 %@",
++                        [NSDateFormatter localizedStringFromDate:expiry
++                            dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle]] : @""]];
++            }
++        }
++
++        // Bridge the SideStore certificate to the host, or seed
++        // SideStore from the host placement when it has none yet.
++        AppNextALTCertificate *bridgeCert = SSReadStoreCertificate();
++        if (bridgeCert) {
++            SSBridgeCertificateToHost(bridgeCert);
++        } else {
++            bridgeCert = SSSeedStoreCertificateFromHost();
++        }
++
++        // Export the current certificate next to the import folder so
++        // export also works without the document picker.
++        AppNextALTCertificate *exportCert = bridgeCert;
++        NSString *exportSerial = SSCertificateSerial(exportCert);
++        if (exportCert && exportSerial.length &&
++            ![exportSerial isEqualToString:state[@"exportSerial"]]) {
++            NSString *exportPassword = @"";
++            NSData *passwordData = [NSData dataWithContentsOfFile:
++                [certDir stringByAppendingPathComponent:@"export-password.txt"]];
++            NSArray<NSString *> *candidates = SSPasswordCandidatesFromText(passwordData);
++            if (candidates.count) exportPassword = candidates.firstObject;
++            NSData *encrypted = [exportCert encryptedP12DataWithPassword:exportPassword];
++            if (encrypted.length) {
++                NSString *exportDir = [certDir stringByAppendingPathComponent:@"Exported"];
++                [fm createDirectoryAtPath:exportDir withIntermediateDirectories:YES attributes:nil error:nil];
++                if ([encrypted writeToFile:[exportDir stringByAppendingPathComponent:
++                        @"SideStoreSigningCertificate.p12"] atomically:YES]) {
++                    state[@"exportSerial"] = exportSerial;
++                    [statusLines addObject:
++                        @"現在の証明書を Exported/SideStoreSigningCertificate.p12 に書き出しました。"];
++                }
++            }
++        }
++
++        NSData *newStateData = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
++        if (newStateData) [newStateData writeToFile:statePath atomically:YES];
++
++        NSString *statusBody = [statusLines componentsJoinedByString:@"\n"];
++        NSString *statusPath = [certDir stringByAppendingPathComponent:@"取り込み結果.txt"];
++        NSString *previous = [NSString stringWithContentsOfFile:statusPath
++            encoding:NSUTF8StringEncoding error:nil];
++        NSRange separator = [previous rangeOfString:@"\n"];
++        NSString *previousBody = (previous && separator.location != NSNotFound)
++            ? [previous substringFromIndex:separator.location + 1] : nil;
++        if (![statusBody isEqualToString:previousBody]) {
++            NSString *stamp = [NSDateFormatter localizedStringFromDate:NSDate.date
++                dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle];
++            [[NSString stringWithFormat:@"%@\n%@", stamp, statusBody]
++                writeToFile:statusPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
++        }
++        SSCertScanInProgress = NO;
++    });
 +}
 +
-+- (void)stopLoading {
-+    [self.task cancel];
-+    self.task = nil;
++static void SSInstallCertificateImport(void) {
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
++                   dispatch_get_main_queue(), ^{
++        SSCertificateImportScan();
++    });
++    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
++        object:nil queue:NSOperationQueue.mainQueue
++        usingBlock:^(NSNotification *notification) {
++            SSSeedPairingFileSync();
++            SSCertificateImportScan();
++        }];
 +}
 +
-+@end
 +
  void installSideStoreHooks(void) {
  
 +    SSSeedPairingFileSync();
-+    SSEnsureRemoteAltServerPreferred();
-+    [NSURLProtocol registerClass:AppNextSourceRedirectProtocol.class];
++    SSInstallCertificateImport();
 +
      swizzleClassMethod(NSBundle.class, @selector(appbundleIdentifier), @selector(hook_appbundleIdentifier));
      swizzleClassMethod(NSBundle.class, @selector(storeAppBundleIdentifier), @selector(hook_storeAppBundleIdentifier));
      swizzle(NSBundle.class, @selector(altstoreAppGroup), @selector(hook_altstoreAppGroup));
      swizzleClassMethod(NSBundle.class, @selector(activeBundle), @selector(hook_activeBundle));
      swizzleClassMethod(NSBundle.class, @selector(baseAltStoreAppGroupID), @selector(hook_baseAltStoreAppGroupID));
-+    swizzle(NSFileManager.class, @selector(containerURLForSecurityApplicationGroupIdentifier:), @selector(hook_containerURLForSecurityApplicationGroupIdentifier:));
 +    swizzle(NSBundle.class, @selector(localizedStringForKey:value:table:), @selector(hook_localizedStringForKey:value:table:));
 +    swizzle(NSCollectionLayoutItem.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
 +    swizzle(NSCollectionLayoutSection.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
