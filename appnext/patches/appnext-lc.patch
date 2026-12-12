@@ -155,7 +155,7 @@ index f6e7418..f24d20e 100644
              await UIApplication.shared.open(launchURL)
          } else if jitEnabler == .SideStore {
 -            onServerMessage?("JIT acquisition will continue in SideStore.")
-+            onServerMessage?("JITの取得はSideStoreで続行されます。")
++            onServerMessage?("JITの取得はAppNextStoreで続行されます。")
              let launchURL = URL(string: "sidestore://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)")!
              await UIApplication.shared.open(launchURL)
          }
@@ -209,7 +209,7 @@ index 8541a3a..4119256 100644
      return LCSharedUtils.appGroupID;
  }
  
-@@ -96,11 +100,125 @@ static id SSSceneObserver;
+@@ -96,11 +100,138 @@ static id SSSceneObserver;
  
  @end
  
@@ -226,6 +226,7 @@ index 8541a3a..4119256 100644
 +        return @"AppNextStore";
 +    }
 +    if (![text containsString:@"AltStore"] && ![text containsString:@"SideStore"] &&
++        ![text containsString:@"Sidestore"] && ![text containsString:@"SideTeam"] &&
 +        ![text containsString:@"LiveContainer"]) {
 +        return text;
 +    }
@@ -240,7 +241,13 @@ index 8541a3a..4119256 100644
 +        NSString *chunk = [text substringWithRange:NSMakeRange(pos, match.range.location - pos)];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
-+        chunk = [chunk stringByReplacingOccurrencesOfString:@"AltStore" withString:@"SideStore"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore.conf" withString:@"\u0001CONF\u0001"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNextStore"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNextStore"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"Sidestore" withString:@"AppNextStore"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideTeam" withString:@"AppNextStore Team"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"Side Team" withString:@"AppNextStore Team"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"\u0001CONF\u0001" withString:@"SideStore.conf"];
 +        [result appendString:chunk];
 +        [result appendString:[text substringWithRange:match.range]];
 +        pos = match.range.location + match.range.length;
@@ -248,7 +255,13 @@ index 8541a3a..4119256 100644
 +    NSString *tail = [text substringFromIndex:pos];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
-+    tail = [tail stringByReplacingOccurrencesOfString:@"AltStore" withString:@"SideStore"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore.conf" withString:@"\u0001CONF\u0001"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNextStore"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNextStore"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"Sidestore" withString:@"AppNextStore"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"SideTeam" withString:@"AppNextStore Team"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"Side Team" withString:@"AppNextStore Team"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"\u0001CONF\u0001" withString:@"SideStore.conf"];
 +    [result appendString:tail];
 +    return result;
 +}
@@ -841,7 +854,7 @@ index 8541a3a..4119256 100644
 +                @"AppNext 内蔵ストアへの証明書の取り込み方\n\n"
 +                @"1. E-Sign の証明書パッケージ（.zip）、または .p12 ファイルをこの「証明書」フォルダに入れてください。\n"
 +                @"   .mobileprovision があれば一緒に入れてください。パスワードはパッケージ内の .txt から自動で読みます。\n"
-+                @"   単体 SideStore からエクスポートした .p12 も同じ方法で取り込めます。\n"
++                @"   単体AppNextStoreからエクスポートした .p12 も同じ方法で取り込めます。\n"
 +                @"2. AppNext の内蔵ストアを開き直す（または前面に戻す）と自動で取り込みます。\n"
 +                @"   結果はこのフォルダの「取り込み結果.txt」に書かれます。\n"
 +                @"3. 証明書を発行したチームの Apple ID で内蔵ストアにサインインすると、その証明書で署名・リフレッシュされます。\n"
@@ -974,7 +987,7 @@ index 8541a3a..4119256 100644
 +                // Already imported once; SideStore sign-in has since
 +                // provided the current certificate. Keep that one.
 +                [statusLines addObject:[NSString stringWithFormat:
-+                    @"現在の証明書：シリアル %@（SideStoreのサインインで取得）。", currentSerial]];
++                    @"現在の証明書：シリアル %@（AppNextStoreのサインインで取得）。", currentSerial]];
 +            } else if (serial.length) {
 +                if (SSWriteStoreCertificate(importedCert)) {
 +                    SSBridgeCertificateToHost(importedCert);
