@@ -455,7 +455,11 @@ def main():
                    b'MacBookPro13,3',
                    b'adiPb',
                    b'AppNextStore',
-                   b'hook_setTitle'):
+                   b'hook_setTitle',
+                   # 1.3.9: no-auto-update seed + Sources title JA.
+                   b'AppNextNoAutoUpdateSeedVersion',
+                   b'isBackgroundRefreshEnabled',
+                   'ソース'.encode('utf-8')):
         check(f'anisette/title trace {needle.decode()}',
               needle in support)
 
