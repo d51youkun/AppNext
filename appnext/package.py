@@ -402,9 +402,9 @@ NIB_JA = {
     'App IDs': 'App ID',
     'Support us': '応援する',
     'Support the team': 'チームを応援',
-    'SideStore Team': 'AppNextStore Team',
-    'Side Team': 'AppNextStore Team',
-    'SideTeam': 'AppNextStore Team',
+    'SideStore Team': '夏村洋平',
+    'Side Team': '夏村洋平',
+    'SideTeam': '夏村洋平',
     'Become a patron!': '支援者になる！',
     'Follow us on Twitter!': 'Twitterでフォロー！',
     'Follow us on Instagram!': 'Instagramでフォロー！',
@@ -446,6 +446,20 @@ NIB_JA = {
     'Type': '種類',
     'Developers': '開発者',
     'ACCOUNT': 'アカウント',
+    'UI Designer': 'UIデザイナー',
+    'Fabian (thdev)': '夏村洋平',
+    'Chris (LitRitt)': '夏村洋平',
+    'AppNextStore Team': '夏村洋平',
+    'SideJITServer': 'NextJITServer',
+    'Enable SideJITServer': 'NextJITServer を有効化',
+    'Test Connection (Ping)': '接続テスト（Ping）',
+    'Refresh Device Cache (/re/)': 'デバイスキャッシュ更新（/re/）',
+    'Check Version Info (/ver/)': 'バージョン情報確認（/ver/）',
+    'Advertising server...': 'サーバーを広告中…',
+    'Device ID': 'デバイスID',
+    'Port': 'ポート',
+    'Pair with SideStore': 'Pair with AppNext',
+
     'SIGN OUT': 'サインアウト',
     # Named-color fallback values baked into nibs (purple -> blue).
     '0.643 0.0196 0.98': '0 0.478 1',
@@ -467,7 +481,7 @@ def _nib_transform(payload):
         return NIB_JA[s].encode('utf-8')
     if '_TtC' in s or '://' in s:
         return None
-    if any(b in s for b in ('AltStore', 'SideStore', 'Sidestore',
+    if any(b in s for b in ('AltStore', 'SideStore', 'Sidestore', 'SideJITServer', 'Fabian', 'LitRitt',
                             'LiveContainer', 'SideTeam', 'Side Team')):
         return rebrand(s).encode('utf-8')
     return None
@@ -490,8 +504,8 @@ def patch_assets_car_blue(path):
         ((111, 180, 159), (64, 156, 255), 1),   # GradientTop light
         ((1, 128, 132), (0, 122, 255), 2),      # Gradient teal
         ((2, 82, 103), (0, 64, 221), 1),        # GradientBottom dark
-        ((115, 4, 175), (0, 64, 221), 2),       # SettingsBackground
-        ((99, 3, 150), (0, 48, 180), 2),        # SettingsHighlighted
+        ((115, 4, 175), (120, 180, 255), 2),    # SettingsBackground (light blue)
+        ((99, 3, 150), (80, 150, 255), 2),      # SettingsHighlighted (light blue)
     ]
     for old, new, expected in replacements:
         old_q, new_q = _color_quad(*old), _color_quad(*new)
