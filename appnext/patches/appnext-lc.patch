@@ -188,7 +188,7 @@ index ef7cd69..626e6f1 100644
                  Text("lc.settings.multiLCInstall".loc)
              }
 diff --git a/SideStoreSupport/SideStoreHooks.m b/SideStoreSupport/SideStoreHooks.m
-index 8541a3a..21d287c 100644
+index 8541a3a..30450e9 100644
 --- a/SideStoreSupport/SideStoreHooks.m
 +++ b/SideStoreSupport/SideStoreHooks.m
 @@ -9,6 +9,8 @@
@@ -312,7 +312,7 @@ index 8541a3a..21d287c 100644
  
      UILabel* versionLabel = [UILabel new];
      versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-@@ -196,13 +281,770 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -196,13 +281,771 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
  }
  
  
@@ -340,8 +340,9 @@ index 8541a3a..21d287c 100644
 +    NSString *guestDocs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
 +    [NSFileManager.defaultManager createDirectoryAtPath:guestDocs
 +        withIntermediateDirectories:YES attributes:nil error:nil];
-+    NSString *pinnedName = [[NSUserDefaults alloc]
-+        initWithSuiteName:LCSharedUtils.appGroupID]
++    NSUserDefaults *sharedDefaults = [[NSUserDefaults alloc]
++        initWithSuiteName:LCSharedUtils.appGroupID];
++    NSString *pinnedName = [sharedDefaults
 +        stringForKey:@"ACPPairingFilePinnedName"];
 +
 +    // Newest valid pairing file per kind in the host folders.
