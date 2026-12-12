@@ -202,6 +202,51 @@ def main():
     check('OpenSSL.framework embedded at host level',
           exists('Frameworks/OpenSSL.framework/OpenSSL'))
 
+    # Built-in StikJIT: framework embedded at host level, linked
+    # (weakly) only from the existing LiveProcess appex. No new
+    # appex means no new App ID; the appex inventory below is the
+    # App ID accounting (host + these four).
+    check('StikJIT.framework embedded at host level',
+          exists('Frameworks/StikJIT.framework/StikJIT')
+          and exists('Frameworks/StikJIT.framework/universal.js'))
+    stik = plist('Frameworks/StikJIT.framework/Info.plist')
+    check('StikJIT bundle ID/version',
+          stik.get('CFBundleIdentifier') == 'com.stik.StikJIT'
+          and stik.get('CFBundleShortVersionString') == '2.0.1',
+          str(stik.get('CFBundleShortVersionString')))
+    check('StikJIT minimum OS 17.4',
+          stik.get('MinimumOSVersion') == '17.4',
+          str(stik.get('MinimumOSVersion')))
+    lp_deps, _ = macho_deps_rpaths(
+        blob('PlugIns/LiveProcess.appex/LiveProcess'))
+    check('LiveProcess links StikJIT',
+          '@rpath/StikJIT.framework/StikJIT' in lp_deps,
+          str([d for d in lp_deps if 'StikJIT' in d]))
+    host_deps, _ = macho_deps_rpaths(blob('LiveContainer'))
+    check('host binary does not link StikJIT',
+          not any('StikJIT' in d for d in host_deps))
+    appex_ids = {}
+    for rel in names:
+        if not rel.startswith(app + 'PlugIns/'):
+            continue
+        parts = rel[len(app + 'PlugIns/'):].split('/')
+        if len(parts) == 2 and parts[0].endswith('.appex') \
+                and parts[1] == 'Info.plist':
+            appex_ids[parts[0]] = plist(
+                'PlugIns/' + rel[len(app + 'PlugIns/'):]).get(
+                    'CFBundleIdentifier')
+    check('appex inventory unchanged (4, no new App ID)',
+          appex_ids == {
+              'LiveProcess.appex':
+                  'com.kdt.livecontainer.LiveProcess',
+              'ShareExtension.appex':
+                  'com.kdt.livecontainer.ShareExtension',
+              'LaunchAppExtension.appex':
+                  'com.kdt.livecontainer.LaunchAppExtension',
+              'LiveWidgetExtension.appex':
+                  'com.kdt.livecontainer.LiveWidget',
+          }, str(appex_ids))
+
     ja = plist('ja.lproj/Localizable.strings')
     en = plist('en.lproj/Localizable.strings')
     check('host ja keys >= en keys - 5', len(ja) >= len(en) - 5,
@@ -348,6 +393,9 @@ def main():
           in swiftui)
     check('yohei app source trace',
           b'appnext-mods-source.by-youhei.workers.dev' in swiftui)
+    check('notification forward trace',
+          b'AppNextNotificationForward.txt' in swiftui
+          and 'ゲストの通知を転送'.encode() in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
@@ -430,6 +478,9 @@ def main():
     check('jitless one-tap placement trace',
           'JITレスに1タップで配置'.encode('utf-8') in lcsui
           or 'JITレスに1タップで配置'.encode('utf-16-le') in lcsui)
+    check('built-in JIT one-tap UI trace',
+          'JITを有効化（1タップ）'.encode('utf-8') in lcsui
+          or 'JITを有効化（1タップ）'.encode('utf-16-le') in lcsui)
     check('pairing export trace',
           'ペアリングファイルを取り出す'.encode('utf-8') in lcsui
           or 'ペアリングファイルを取り出す'.encode('utf-16-le') in lcsui)
