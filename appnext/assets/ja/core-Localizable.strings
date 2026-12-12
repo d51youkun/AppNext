@@ -474,3 +474,4 @@
 "“%@” Blocked" = "「%@」をブロックしました";
 "“%@” could not be added to AltStore." = "「%@」をAltStoreに追加できませんでした。";
 "“\\(self.app.name)” will be automatically given these permissions once installed." = "「\\(self.app.name)」をインストールすると、これらの権限が自動的に付与されます。";
+"View App IDs" = "App IDを表示";
