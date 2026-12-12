@@ -32,10 +32,10 @@ struct AppNextSignView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 progressBlock
+                AppNextJITSection()
                 sideStoreSection
                 certImportSection
                 pairingSection
-                AppNextJITSection()
                 installSection
                 refreshSection
                 notificationSection
