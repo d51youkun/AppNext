@@ -72,13 +72,18 @@ def main():
           == args.version, str(info.get('CFBundleShortVersionString')))
     check('host bundle ID unchanged',
           info.get('CFBundleIdentifier') == 'com.kdt.livecontainer')
-    check('ALTAppGroups is AltStore group',
-          info.get('ALTAppGroups') == ['group.com.rileytestut.AltStore'])
+    check('ALTAppGroups is SideStore group',
+          info.get('ALTAppGroups') == ['group.com.SideStore.SideStore'])
     schemes = [s for t in info.get('CFBundleURLTypes', [])
                for s in t.get('CFBundleURLSchemes', [])]
     check('existing scheme kept', 'livecontainer' in schemes, str(schemes))
-    check('altstore schemes present',
-          'altstore' in schemes and 'altstore-classic' in schemes)
+    check('sidestore schemes present',
+          'sidestore' in schemes
+          and 'sidestore-com.kdt.livecontainer' in schemes,
+          str(schemes))
+    check('refresh intents declared',
+          'RefreshAllIntent' in info.get('INIntentsSupported', [])
+          and 'ViewAppIntent' in info.get('NSUserActivityTypes', []))
     doc_utis = {t for entry in info.get('CFBundleDocumentTypes', [])
                 for t in entry.get('LSItemContentTypes', [])}
     check('certificate document types declared',
@@ -201,10 +206,11 @@ def main():
     en = plist('en.lproj/Localizable.strings')
     check('host ja keys >= en keys - 5', len(ja) >= len(en) - 5,
           f'ja={len(ja)} en={len(en)}')
+    # SideStore name is kept; LiveContainer/AltStore must not remain.
     brand = [k for k, v in ja.items()
              if isinstance(v, str) and ('LiveContainer' in
                                          re.sub(r'https?://\S+', '', v)
-                                         or 'SideStore' in
+                                         or 'AltStore' in
                                          re.sub(r'https?://\S+', '', v))]
     check('host ja brand residue zero', not brand, str(brand[:3]))
 
@@ -216,42 +222,86 @@ def main():
         check(f'bundled {rel.split("/")[1]}', exists(rel))
 
     store = plist('Frameworks/SideStoreApp.framework/Info.plist')
-    check('store display name AppNext',
-          store.get('CFBundleDisplayName') == 'AppNext')
-    check('store bundle ID unchanged',
-          store.get('CFBundleIdentifier') == 'com.rileytestut.AltStore')
-    check('store is AltStore 2.3.x',
-          str(store.get('CFBundleShortVersionString', '')).startswith('2.3'),
+    check('store name kept SideStore',
+          store.get('CFBundleDisplayName') == 'SideStore'
+          and store.get('CFBundleName') == 'SideStore')
+    check('store bundle ID SideStore',
+          store.get('CFBundleIdentifier') == 'com.SideStore.SideStore')
+    check('store is SideStore Beta nightly',
+          str(store.get('CFBundleShortVersionString', ''))
+          .startswith('0.7.0-'),
           str(store.get('CFBundleShortVersionString')))
-    for rel in ('Frameworks/SideStoreApp.framework/ja.lproj/'
-                'Localizable.strings',
-                'Frameworks/SideStoreApp.framework/ja.lproj/Main.strings',
-                'Frameworks/SideStoreApp.framework/Frameworks/'
-                'AltStoreCore.framework/ja.lproj/Localizable.strings'):
-        check(f'store ja asset {os.path.basename(os.path.dirname(rel))}',
-              exists(rel))
-    ja_store = blob('Frameworks/SideStoreApp.framework/ja.lproj/'
-                    'Localizable.strings').decode('utf-8', 'replace')
+    check('store anisette URL',
+          store.get('ALTAnisetteURL') == 'https://ani.sidestore.io')
+    store_schemes = [sc for t in store.get('CFBundleURLTypes', [])
+                     for sc in t.get('CFBundleURLSchemes', [])]
+    check('store sidestore schemes',
+          'sidestore' in store_schemes
+          and 'sidestore-com.SideStore.SideStore' in store_schemes,
+          str(store_schemes))
+    check('store executable SideStore',
+          store.get('CFBundleExecutable') == 'SideStore'
+          and exists('Frameworks/SideStoreApp.framework/SideStore'))
+    check('no AltStoreCore.framework (SideStore is static)',
+          not exists('Frameworks/SideStoreApp.framework/Frameworks/'
+                     'AltStoreCore.framework/Info.plist'))
+    ja_rel = ('Frameworks/SideStoreApp.framework/ja.lproj/'
+              'Localizable.strings')
+    check('store ja asset present', exists(ja_rel))
+    ja_store = blob(ja_rel).decode('utf-8', 'replace')
     check('store ja has Japanese', 'マイアプリ' in ja_store
           or '見つける' in ja_store or 'ニュース' in ja_store)
-    # Store colors/UI stock: teal Primary (1,128,132) still in Assets.car.
+    check('store ja entry count >= 900',
+          ja_store.count('" = "') >= 900,
+          str(ja_store.count('" = "')))
+    check('store ja keeps SideStore name, no AltStore',
+          'SideStore' in ja_store and 'AltStore' not in ja_store)
+    # Default color blue: #007AFF present, stock purple/teal gone.
     car = blob('Frameworks/SideStoreApp.framework/Assets.car')
+    blue = struct.pack('<4d', 0 / 255, 122 / 255, 255 / 255, 1.0)
+    purple = struct.pack('<4d', 164 / 255, 5 / 255, 250 / 255, 1.0)
     teal = struct.pack('<4d', 1 / 255, 128 / 255, 132 / 255, 1.0)
-    check('store colors left stock (teal present)', teal in car)
+    check('store default color blue', blue in car)
+    check('store stock purple/teal gone',
+          purple not in car and teal not in car)
+
+    widget = plist('PlugIns/LiveWidgetExtension.appex/Info.plist')
+    check('widget ID/executable unchanged',
+          widget.get('CFBundleIdentifier')
+          == 'com.kdt.livecontainer.LiveWidget'
+          and widget.get('CFBundleExecutable') == 'LiveWidgetExtension')
+    check('widget name SideStore',
+          widget.get('CFBundleDisplayName') == 'SideStore')
+    if exists('Metadata.appintents/extract.actionsdata'):
+        actions = blob('Metadata.appintents/extract.actionsdata')
+        check('app-intent types moved to SideStoreSupport',
+              b'16SideStoreSupport20RefreshAllAppsIntentV' in actions
+              and b'16SideStoreSupport26RefreshAllAppsWidgetIntentV'
+              in actions
+              and b'9SideStore20RefreshAllAppsIntentV' not in actions)
+    else:
+        check('app-intent metadata present', False)
 
     support = blob('Frameworks/SideStoreSupport.framework/SideStoreSupport')
-    for needle in (b'group.com.rileytestut.AltStore', b'devicePairingFile',
-                   b'prefersRemoteAltServer', b'AppGroup/%@',
+    for needle in (b'group.com.SideStore.SideStore',
+                   b'PairingFile_RemoteRP.plist',
+                   b'PairingFile_Lockdown.plist',
                    b'raw.githubusercontent.com/d51youkun/AppNext',
-                   b'AppNextSourceRedirectProtocol',
-                   b'SSCertificateImportScan',
                    b'signingCertificate',
-                   b'AltStoreSigningCertificate.p12'):
+                   b'signingCertificatePassword',
+                   b'LCCertificateData',
+                   b'LCCertificatePassword',
+                   b'SideStoreSigningCertificate.p12'):
         check(f'hook trace {needle.decode()}', needle in support)
     check('certificate folder name in hooks',
           '証明書'.encode('utf-8') in support or
           '証明書'.encode('utf-16-le') in support)
     check('no store color hook', b'hook_colorNamed' not in support)
+    for banned in (b'prefersRemoteAltServer', b'devicePairingFile',
+                   b'AppNextSourceRedirectProtocol',
+                   b'AltStoreSigningCertificate.p12'):
+        check(f'AltStore-era trace absent {banned.decode()}',
+              banned not in support)
     check('layout insets hook trace',
           b'hook_setContentInsets' in support)
 
@@ -261,14 +311,22 @@ def main():
           b'AppNext2' in lcsui and b'AppNext3' in lcsui)
     # Host-side signing engine traces (AppNextSign).
     for needle in (b'AppNextSignEngine', b'ani.sidestore.io',
-                   b'AppNextSigningCertificate.p12'):
+                   b'AppNextSigningCertificate.p12',
+                   b'signingCertificate', b'appleIDAdsid',
+                   b'appleIDXcodeToken', b'PairingFile_RemoteRP.plist',
+                   b'PairingFile_Lockdown.plist'):
         check(f'hostsign trace {needle.decode()}', needle in lcsui)
     check('hostsign Japanese UI trace',
           '署名・インストール'.encode('utf-8') in lcsui
           or '署名・インストール'.encode('utf-16-le') in lcsui)
-    check('hostsign login UI trace',
-          '証明書を取り出す'.encode('utf-8') in lcsui
-          or '証明書を取り出す'.encode('utf-16-le') in lcsui)
+    check('hostsign SideStore login UI trace',
+          'SideStoreを開いてApple IDにログイン'.encode('utf-8') in lcsui
+          or 'SideStoreを開いてApple IDにログイン'.encode('utf-16-le')
+          in lcsui)
+    check('hostsign SideStore cert sync trace',
+          'SideStoreの証明書を取り込みました'.encode('utf-8') in lcsui
+          or 'SideStoreの証明書を取り込みました'.encode('utf-16-le')
+          in lcsui)
     # Anisette key casing: the server returns X-MMe-Client-Info
     # (capital MMe); the wrong-case lookup X-Mme-Client-Info must
     # not come back (AltSign itself only uses the correct case).
@@ -312,7 +370,7 @@ def main():
 
     # Executable bits + CodeResources hash integrity for host/store.
     for rel in ('LiveContainer',
-                'Frameworks/SideStoreApp.framework/AltStore',
+                'Frameworks/SideStoreApp.framework/SideStore',
                 'Frameworks/StikDebugApp.framework/StikDebug'):
         zi = z.getinfo(app + rel)
         mode = (zi.external_attr >> 16) & 0o777
