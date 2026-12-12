@@ -416,6 +416,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         finished = false
         resultText = ""
         logLines = []
+        suppressedLogCounts = [:]
         fraction = nil
         stageText = "ヘルパー（LiveProcess）を起動しています…"
 
@@ -518,6 +519,45 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
 
     // MARK: - Events
 
+    private var suppressedLogCounts: [String: Int] = [:]
+
+    /// Aggregate repetitive script lines host-side too (defense in
+    /// depth; the helper already aggregates). The screen must never
+    /// fill with log spam (2026-12-12 video).
+    private func appendLog(_ message: String) {
+        let key: String?
+        if message.contains("Failed to extract registers") {
+            key = "registers"
+        } else if message.hasPrefix("Handling signal") {
+            key = "signal"
+        } else {
+            key = nil
+        }
+        if let key {
+            let count = (suppressedLogCounts[key] ?? 0) + 1
+            suppressedLogCounts[key] = count
+            if count > 3 {
+                // Update a single aggregate line in place.
+                let summary = "（繰り返しログを集約中: "
+                    + "シグナル処理 \(suppressedLogCounts["signal"] ?? 0) 回、"
+                    + "レジスタ抽出失敗 "
+                    + "\(suppressedLogCounts["registers"] ?? 0) 回）"
+                if let idx = logLines.lastIndex(where: {
+                    $0.hasPrefix("（繰り返しログを集約中")
+                }) {
+                    if count % 100 == 0 { logLines[idx] = summary }
+                } else {
+                    logLines.append(summary)
+                }
+                return
+            }
+        }
+        logLines.append(message)
+        if logLines.count > 30 {
+            logLines.removeFirst(logLines.count - 30)
+        }
+    }
+
     func handleEvent(json: String) {
         firstEventWatchdog?.cancel()
         firstEventWatchdog = nil
@@ -531,11 +571,21 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                                         status: event["status"] as? String)
         case "log":
             if let message = event["message"] as? String {
-                logLines.append(message)
-                if logLines.count > 60 {
-                    logLines.removeFirst(logLines.count - 60)
-                }
+                appendLog(message)
             }
+        case "loopDetected":
+            // The universal script is spinning on signal handling
+            // without extracting registers (target not answering
+            // the brk protocol). Stop the helper instead of
+            // letting it loop, and turn auto-enable off so the
+            // next launch does not walk into the same state.
+            autoEnable = false
+            ext?._kill(9)
+            finish(ok: false,
+                   message: "JITスクリプトがシグナル処理を繰り返し、"
+                       + "レジスタを取得できなかったため停止しました。"
+                       + "このアプリはbrkプロトコルに対応していない"
+                       + "可能性があります。自動有効化はオフにしました")
         case "result":
             let ok = (event["ok"] as? NSNumber)?.boolValue == true
             if ok {
@@ -710,7 +760,7 @@ struct AppNextJITSection: View {
                     // with offset identity reused views as lines
                     // shifted and the text overlapped on device
                     // (1.3.8 video).
-                    Text(jit.logLines.suffix(20).joined(separator: "\n"))
+                    Text(jit.logLines.suffix(8).joined(separator: "\n"))
                         .font(.system(.caption, design: .monospaced))
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
