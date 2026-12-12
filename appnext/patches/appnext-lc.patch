@@ -72,7 +72,7 @@ index 48fc96d..575a13d 100644
          @"PayloadType": @"Configuration",
          @"PayloadUUID": @"345097fb-d4f7-4a34-ab90-2e3f1ad62eed",
 diff --git a/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift b/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
-index f6e7418..f24d20e 100644
+index f6e7418..c8b6ba4 100644
 --- a/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
 +++ b/LiveContainerSwiftUI/Utilities/LCUtilsExtensions.swift
 @@ -164,7 +164,7 @@ extension LCUtils {
@@ -188,7 +188,7 @@ index ef7cd69..626e6f1 100644
                  Text("lc.settings.multiLCInstall".loc)
              }
 diff --git a/SideStoreSupport/SideStoreHooks.m b/SideStoreSupport/SideStoreHooks.m
-index 8541a3a..4119256 100644
+index 8541a3a..86d93bc 100644
 --- a/SideStoreSupport/SideStoreHooks.m
 +++ b/SideStoreSupport/SideStoreHooks.m
 @@ -9,6 +9,8 @@
@@ -209,7 +209,7 @@ index 8541a3a..4119256 100644
      return LCSharedUtils.appGroupID;
  }
  
-@@ -96,11 +100,173 @@ static id SSSceneObserver;
+@@ -96,11 +100,194 @@ static id SSSceneObserver;
  
  @end
  
@@ -246,6 +246,14 @@ index 8541a3a..4119256 100644
 +            @"Port": @"ポート",
 +            @"Pair with SideStore": @"Pair with AppNext",
 +            @"View App IDs": @"App IDを表示",
++            // AppNext 1.3.9: tab/navigation titles that stayed
++            // English on device ("Sources" report, 2026-12-12).
++            // Whole-string matches only.
++            @"Sources": @"ソース",
++            @"Browse": @"ブラウズ",
++            @"News": @"ニュース",
++            @"My Apps": @"マイアプリ",
++            @"Settings": @"設定",
 +        };
 +    });
 +    NSString *exact = exactDisplay[text];
@@ -318,7 +326,20 @@ index 8541a3a..4119256 100644
 +        [title isEqualToString:@"SideStore Offical"]) {
 +        return @"AppNextStore";
 +    }
-+    return title;
++    // AppNext 1.3.9: English tab titles set in code/storyboard
++    // ("Sources" stayed English on device, 2026-12-12).
++    static NSDictionary<NSString *, NSString *> *titleJA = nil;
++    static dispatch_once_t titleOnce;
++    dispatch_once(&titleOnce, ^{
++        titleJA = @{
++            @"Sources": @"ソース",
++            @"Browse": @"ブラウズ",
++            @"News": @"ニュース",
++            @"My Apps": @"マイアプリ",
++            @"Settings": @"設定",
++        };
++    });
++    return titleJA[title] ?: title;
 +}
 +
 +@implementation UIViewController(SideStoreHooksTitle)
@@ -384,7 +405,7 @@ index 8541a3a..4119256 100644
      });
      return sourceURL;
  }
-@@ -153,7 +271,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -153,7 +340,7 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
      uname(&systemInfo);
      
      bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
@@ -393,7 +414,7 @@ index 8541a3a..4119256 100644
  
      UILabel* versionLabel = [UILabel new];
      versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-@@ -196,13 +314,809 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -196,13 +383,832 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
  }
  
  
@@ -1170,6 +1191,28 @@ index 8541a3a..4119256 100644
 +          @"(remote new.ani.sidestore.io, adi.pb reset)");
 +}
 +
++// AppNext 1.3.9: no automatic updates (user direction 2026-12-12:
++// 「自分で更新してないのに勝手に更新されてり」). SideStore's
++// Background Refresh defaults to ON and re-signs/refreshes apps in
++// the background on its own. Seed it OFF once, for existing users
++// too; afterwards the user's own toggle wins. Manual refresh and
++// manual update are untouched.
++static void SSSeedNoAutoUpdate(void) {
++    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
++    if ([defaults integerForKey:@"AppNextNoAutoUpdateSeedVersion"] >= 1) return;
++    [defaults setBool:NO forKey:@"isBackgroundRefreshEnabled"];
++    NSString *groupID = LCSharedUtils.appGroupID;
++    if (groupID.length) {
++        NSUserDefaults *shared =
++            [[NSUserDefaults alloc] initWithSuiteName:groupID];
++        [shared setBool:NO forKey:@"isBackgroundRefreshEnabled"];
++        [shared synchronize];
++    }
++    [defaults setInteger:1 forKey:@"AppNextNoAutoUpdateSeedVersion"];
++    [defaults synchronize];
++    NSLog(@"[AppNext] background refresh seeded OFF (manual update only)");
++}
++
 +static void SSInstallCertificateImport(void) {
 +    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
 +                   dispatch_get_main_queue(), ^{
@@ -1187,6 +1230,7 @@ index 8541a3a..4119256 100644
  void installSideStoreHooks(void) {
  
 +    SSSeedAnisetteLoginFix();
++    SSSeedNoAutoUpdate();
 +    SSSeedPairingFileSync();
 +    SSInstallCertificateImport();
 +
