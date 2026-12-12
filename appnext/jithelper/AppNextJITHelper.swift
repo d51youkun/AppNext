@@ -1,0 +1,249 @@
+//
+//  AppNextJITHelper.swift
+//  Built-in StikJIT helper, compiled into the existing LiveProcess
+//  app extension (no new appex, no new App ID).
+//
+//  transform.py copies this file into the upstream tree's
+//  LiveProcess/ folder, which is a PBXFileSystemSynchronizedRootGroup,
+//  so it joins the LiveProcess target without pbxproj source entries.
+//  The target's deployment target stays iOS 15.0 (multitask guest
+//  apps and guest extensions must keep working on older systems);
+//  StikJIT.xcframework (minimum iOS 17.4) is weak-linked into
+//  LiveProcess only and embedded at the host app's Frameworks/ level,
+//  where the appex rpath (@executable_path/../../Frameworks) finds
+//  it. Every StikJIT use below is behind #available(iOS 17.4, *).
+//  If swiftc refuses to import a 17.4 module into a 15.0 target in
+//  CI, compile this same file standalone as a 17.4 dylib and dlopen
+//  it from LivePlugIn.m instead: the @_cdecl entry point and the
+//  JSON wire format are deliberately C-only so both shapes work.
+//
+//  Wire format (JSON, UTF-8):
+//    request:  {"command":"prepare"|"enable"|"reset",
+//               "targetPID":123,                  // enable only
+//               "pairingDataBase64":"...",        // prepare/enable
+//               "forceScript":false}              // enable only
+//    progress: {"type":"stage","stage":"checkingReachability"}
+//              {"type":"stage","stage":"downloadingDDI",
+//               "fraction":0.5,"status":"..."}
+//              {"type":"log","message":"..."}
+//    result:   {"ok":true}
+//              {"ok":true,"readiness":"ready"}
+//              {"ok":false,"readiness":"unreachable","reason":"..."}
+//              {"ok":false,"error":"..."}
+//
+//  The pairing file is a secret: it is written to an extension-local
+//  temporary file with complete file protection, never logged, and
+//  deleted as soon as the operation returns.
+//
+//  StikJIT is MPL-2.0 (github.com/StikDebug/StikJIT). The framework
+//  is embedded unmodified; see appnext/jit/README.md.
+//
+
+import Foundation
+#if canImport(StikJIT)
+import StikJIT
+#endif
+
+/// Progress sink handed in from Objective-C. Called synchronously on
+/// StikJIT's blocking call stack; the ObjC side forwards each line to
+/// the host over XPC and must not block for long.
+public typealias AppNextJITProgressCallback =
+    @convention(c) (UnsafePointer<CChar>?) -> Void
+
+private final class ProgressSink: @unchecked Sendable {
+    let callback: AppNextJITProgressCallback?
+    init(_ callback: AppNextJITProgressCallback?) {
+        self.callback = callback
+    }
+    func send(_ object: [String: Any]) {
+        guard let callback,
+              let data = try? JSONSerialization.data(withJSONObject: object),
+              let text = String(data: data, encoding: .utf8) else { return }
+        text.withCString { callback($0) }
+    }
+    func log(_ message: String) {
+        send(["type": "log", "message": message])
+    }
+    func stage(_ name: String, fraction: Double? = nil,
+               status: String? = nil) {
+        var object: [String: Any] = ["type": "stage", "stage": name]
+        if let fraction { object["fraction"] = fraction }
+        if let status { object["status"] = status }
+        send(object)
+    }
+}
+
+private struct HelperError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+/// StikJIT's preparation/enablement APIs are synchronous and must run
+/// one at a time, in order, on a dedicated serial queue (official
+/// integration guide). The @_cdecl entry point blocks its caller
+/// until the queued work finishes.
+private let jitQueue = DispatchQueue(
+    label: "com.kdt.livecontainer.appnextjit.helper")
+
+/// Entry point called from LiveProcess (LivePlugIn.m / main.m).
+/// Returns a malloc'd JSON result string; the caller frees it.
+@_cdecl("AppNextJITRun")
+public func AppNextJITRun(
+    _ requestJSON: UnsafePointer<CChar>?,
+    _ progress: AppNextJITProgressCallback?
+) -> UnsafeMutablePointer<CChar>? {
+    let sink = ProgressSink(progress)
+    let result: [String: Any]
+    if let requestJSON,
+       let data = String(cString: requestJSON).data(using: .utf8),
+       let request = (try? JSONSerialization.jsonObject(with: data))
+           as? [String: Any] {
+        result = jitQueue.sync { run(request: request, sink: sink) }
+    } else {
+        result = ["ok": false, "error": "invalid JIT request"]
+    }
+    let data = (try? JSONSerialization.data(withJSONObject: result))
+        ?? Data("{\"ok\":false,\"error\":\"encode failed\"}".utf8)
+    return strdup(String(decoding: data, as: UTF8.self))
+}
+
+private func run(request: [String: Any],
+                 sink: ProgressSink) -> [String: Any] {
+    guard #available(iOS 17.4, *) else {
+        return ["ok": false,
+                "error": "内蔵JITには iOS 17.4 以降が必要です"]
+    }
+    #if canImport(StikJIT)
+    return runAvailable(request: request, sink: sink)
+    #else
+    return ["ok": false,
+            "error": "StikJIT.framework がこのビルドに含まれていません"]
+    #endif
+}
+
+#if canImport(StikJIT)
+@available(iOS 17.4, *)
+private func runAvailable(request: [String: Any],
+                          sink: ProgressSink) -> [String: Any] {
+    do {
+        let command = request["command"] as? String ?? ""
+        switch command {
+        case "reset":
+            try StikJIT.resetCachedDDI(at: ddiPaths())
+            return ["ok": true]
+        case "prepare", "enable":
+            return try withPairingFile(request) { pairingURL in
+                if command == "prepare" {
+                    let readiness = StikJIT.prepareDevice(
+                        pairingFile: pairingURL,
+                        paths: ddiPaths()
+                    ) { stage in
+                        report(stage, sink: sink)
+                    }
+                    switch readiness {
+                    case .ready(_):
+                        return ["ok": true, "readiness": "ready"]
+                    case .unreachable(let reason):
+                        return ["ok": false,
+                                "readiness": "unreachable",
+                                "reason": reason]
+                    case .preparationFailed(let reason):
+                        return ["ok": false,
+                                "readiness": "preparationFailed",
+                                "reason": reason]
+                    @unknown default:
+                        return ["ok": false,
+                                "error": "不明な準備状態です"]
+                    }
+                }
+                guard let pid = (request["targetPID"] as? NSNumber)?
+                        .int32Value, pid > 0 else {
+                    throw HelperError(message: "対象PIDが不正です")
+                }
+                let forceScript =
+                    (request["forceScript"] as? NSNumber)?.boolValue
+                    ?? false
+                // Exactly one developer-configured script: the
+                // universal protocol. LiveContainer guests that
+                // implement the brk protocol (Resources/universal.js
+                // is the script LC already ships for StikDebug) are
+                // served by it; arbitrary guests cannot be retrofitted
+                // on TXM hardware. Never expose script choice in UI.
+                try StikJIT.enableJIT(
+                    targetPID: pid,
+                    pairingFile: pairingURL,
+                    ddiPaths: ddiPaths(),
+                    script: .universal,
+                    forceScript: forceScript,
+                    preparationProgress: { stage in
+                        report(stage, sink: sink)
+                    },
+                    progress: { line in
+                        sink.log(line)
+                    })
+                return ["ok": true]
+            }
+        default:
+            throw HelperError(message: "不明なJITコマンド: \(command)")
+        }
+    } catch {
+        return ["ok": false, "error": error.localizedDescription]
+    }
+}
+#endif
+
+#if canImport(StikJIT)
+@available(iOS 17.4, *)
+private func report(_ stage: StikJIT.PreparationStage,
+                    sink: ProgressSink) {
+    switch stage {
+    case .checkingReachability:
+        sink.stage("checkingReachability")
+    case .checkingDDI:
+        sink.stage("checkingDDI")
+    case .downloadingDDI(let fraction, let status):
+        sink.stage("downloadingDDI", fraction: fraction, status: status)
+    case .mountingDDI(let fraction):
+        sink.stage("mountingDDI", fraction: fraction)
+    case .verifyingDDI:
+        sink.stage("verifyingDDI")
+    case .ready:
+        sink.stage("ready")
+    @unknown default:
+        sink.stage("unknown")
+    }
+}
+
+/// DDI cache lives in the helper extension's own Library, so it
+/// survives between helper launches and is not shared with guests
+/// (guest containers overwrite HOME; this branch runs before that).
+@available(iOS 17.4, *)
+private func ddiPaths() -> DDIPaths {
+    let library = FileManager.default.urls(
+        for: .libraryDirectory, in: .userDomainMask)[0]
+    let dir = library.appendingPathComponent("StikJIT", isDirectory: true)
+    try? FileManager.default.createDirectory(
+        at: dir, withIntermediateDirectories: true)
+    return DDIPaths.default(in: dir)
+}
+#endif
+
+/// Materialize the pairing data the host sent over XPC into an
+/// extension-local temporary file, run `body`, then delete it.
+/// The data itself is never logged.
+private func withPairingFile<T>(
+    _ request: [String: Any],
+    _ body: (URL) throws -> T
+) throws -> T {
+    guard let base64 = request["pairingDataBase64"] as? String,
+          let data = Data(base64Encoded: base64), !data.isEmpty else {
+        throw HelperError(message: "ペアリングファイルが渡されていません")
+    }
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent(
+            "appnext-jit-pairing-\(UUID().uuidString).plist")
+    try data.write(to: url,
+                   options: [.atomic, .completeFileProtection])
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try body(url)
+}
