@@ -64,11 +64,18 @@ def main():
     })
     host['versions'] = versions[:10]
 
-    # Drop store-self entries (AltStore-era and SideStore): the
-    # builtin store must not list itself in the source.
+    # AppNextStore lists AppNext only (2026-12-12 user direction:
+    # 「ソースは別で作って」「AppNext以外を全部入れる」). Everything
+    # else (KernelPlus, Kernarium, mods) lives in the separate
+    # 洋平のアプリソース served off-repo; store-self entries are
+    # dropped as before.
     apps[:] = [a for a in apps
-               if a.get('bundleIdentifier') not in
-               ('com.rileytestut.AltStore', 'com.SideStore.SideStore')]
+               if a.get('bundleIdentifier') == 'com.kdt.livecontainer']
+    data['subtitle'] = 'AppNextの配布ソース'
+    data['description'] = (
+        'AppNext（iOSアプリコンテナ）の配布ソースです。'
+        'AppNext のアップデートはこのソース経由で配信します。'
+        'その他のアプリは「洋平のアプリソース」で配布します。')
 
     news = data.setdefault('news', [])
     news = [n for n in news
