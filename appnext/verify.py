@@ -307,6 +307,20 @@ def main():
               banned not in support)
     check('layout insets hook trace',
           b'hook_setContentInsets' in support)
+    # Anisette login seed: remote SideStore (New) + synced 10.12.6
+    # client-info overrides + one-time adi.pb reset marker, and the
+    # AppNextStore title hook.
+    for needle in (b'AppNextAnisetteSeedVersion',
+                   b'https://new.ani.sidestore.io',
+                   b'useOnDeviceAnisette',
+                   b'disableAnisetteRotation',
+                   b'customAnisetteClientInfo',
+                   b'MacBookPro13,3',
+                   b'adiPb',
+                   b'AppNextStore',
+                   b'hook_setTitle'):
+        check(f'anisette/title trace {needle.decode()}',
+              needle in support)
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
                  'LiveContainerSwiftUI')
