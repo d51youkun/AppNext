@@ -146,6 +146,20 @@ jobs:
           print('AltSign now uses RemotePairingKit OpenSSL')
           PYEOF
 
+      - name: Fetch pinned StikJIT.xcframework (built-in JIT)
+        # StikJIT 2.0.1, MPL-2.0, github.com/StikDebug/StikJIT.
+        # Pinned release asset, verified against the SHA-256 digest
+        # GitHub publishes for it; a changed asset fails here.
+        run: |
+          set -euo pipefail
+          STIKJIT_VERSION=2.0.1
+          STIKJIT_SHA256=c376687326a785f5ed1da8caca08adc709b56919019dd751bca059b92b175d95
+          curl -fsSL -o StikJIT.xcframework.zip \
+            "https://github.com/StikDebug/StikJIT/releases/download/$STIKJIT_VERSION/StikJIT.xcframework.zip"
+          echo "$STIKJIT_SHA256  StikJIT.xcframework.zip" | shasum -a 256 -c -
+          unzip -q StikJIT.xcframework.zip
+          ls StikJIT.xcframework/ios-arm64/StikJIT.framework
+
       - name: Apply AppNext transform (asserted; fails on upstream drift)
         run: |
           python3 appnext/transform.py \
@@ -153,6 +167,8 @@ jobs:
             --assets appnext/assets \
             --patch appnext/patches/appnext-lc.patch \
             --hostsign appnext/hostsign \
+            --jithelper appnext/jithelper \
+            --stikjit-xcframework StikJIT.xcframework \
             --version "$VERSION"
 
       - uses: maxim-lobanov/setup-xcode@v1
