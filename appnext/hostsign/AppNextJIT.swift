@@ -63,8 +63,75 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     @Published var forceScript = false
     @Published var preflightText = ""
     @Published var vpnProbeText = ""
+    /// Live CS_DEBUGGED state, refreshed by polling. The view must
+    /// read this published value, not the static check directly:
+    /// a static read never re-renders, so the status stayed
+    /// 「JIT未接続」 while the debugger was attached (1.3.8 video).
+    @Published var debugged = false
+    /// Latched once enable succeeds in this process. CS_DEBUGGED
+    /// can flicker as the helper detaches after the script runs;
+    /// the session stays JIT-enabled, so the display must not
+    /// fall back to 未接続.
+    @Published var sessionEnabled = false
+    /// 「1度有効化したら次から自動に」(2026-12-12 user direction).
+    /// Persisted after the first successful manual enable; the
+    /// toggle in the JIT section can turn it back off.
+    @Published var autoEnable: Bool =
+        UserDefaults.standard.bool(forKey: "AppNextJITAutoEnable") {
+        didSet {
+            UserDefaults.standard.set(autoEnable,
+                                      forKey: "AppNextJITAutoEnable")
+        }
+    }
     private var probing = false
     private var lastProbeAt = Date.distantPast
+    private var currentCommand: AppNextJITCommand?
+    private var autoAttempted = false
+    private var statusTimer: Timer?
+
+    var statusText: String {
+        if debugged || sessionEnabled {
+            return "✅ JIT有効（デバッガ接続中）"
+        }
+        if running { return "JIT有効化中…" }
+        return "JIT未接続"
+    }
+
+    func startStatusPolling() {
+        debugged = Self.isDebugged
+        statusTimer?.invalidate()
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2,
+                                           repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let now = Self.isDebugged
+                if now != self.debugged { self.debugged = now }
+            }
+        }
+    }
+
+    func stopStatusPolling() {
+        statusTimer?.invalidate()
+        statusTimer = nil
+    }
+
+    /// Automatic enable on launch, once per process, only after a
+    /// previous manual success and only when every precondition
+    /// already holds. Any failure leaves the manual button as-is.
+    func autoEnableIfNeeded() {
+        guard autoEnable, !autoAttempted, !running,
+              !sessionEnabled, !Self.isDebugged else { return }
+        guard #available(iOS 17.4, *), Self.hasGetTaskAllow,
+              Self.remotePairingData() != nil,
+              Self.vpnHintPresent else { return }
+        autoAttempted = true
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !self.running, !self.sessionEnabled,
+                  !Self.isDebugged else { return }
+            self.run(.enable)
+        }
+    }
 
     private var ext: NSExtension?
     private var listener: NSXPCListener?
@@ -229,6 +296,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     }
 
     func refreshPreflight() {
+        debugged = Self.isDebugged
         var lines: [String] = []
         if #available(iOS 17.4, *) {
             lines.append("iOS: 17.4以降（対応）")
@@ -249,7 +317,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                          + "「署名・インストール」の「ペアリングファイル」"
                          + "から配置してください")
         }
-        lines.append(Self.isDebugged
+        lines.append(debugged || sessionEnabled
             ? "✅ JIT: デバッガ接続中（有効な可能性が高い状態）"
             : "JIT: 未接続")
         let tunnels = Self.tunnelInterfaces()
@@ -313,6 +381,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
 
     func run(_ command: AppNextJITCommand) {
         guard !running else { return }
+        currentCommand = command
         refreshPreflight()
         guard #available(iOS 17.4, *) else {
             resultText = "内蔵JITには iOS 17.4 以降が必要です"
@@ -516,6 +585,14 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     private func finish(ok: Bool, message: String) {
         finished = true
         running = false
+        if ok, currentCommand == .enable {
+            sessionEnabled = true
+            debugged = Self.isDebugged
+            // First success turns on automatic enable from the
+            // next launch (user direction 2026-12-12).
+            if !autoEnable { autoEnable = true }
+        }
+        currentCommand = nil
         stageText = ""
         fraction = nil
         resultText = (ok ? "✅ " : "⚠️ ") + message
@@ -561,10 +638,9 @@ struct AppNextJITSection: View {
                 .font(.title3)
                 .fontWeight(.bold)
             VStack(alignment: .leading, spacing: 12) {
-                Text(AppNextJITCoordinator.isDebugged
-                     ? "✅ JIT有効（デバッガ接続中）"
-                     : "JIT未接続")
+                Text(jit.statusText)
                     .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     jit.run(.enable)
                 } label: {
@@ -579,9 +655,16 @@ struct AppNextJITSection: View {
                 if !jit.preflightText.isEmpty {
                     Text(jit.preflightText)
                         .font(.footnote)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Toggle(isOn: $jit.autoEnable) {
+                    Text("次回起動時から自動でJITを有効化")
+                        .font(.footnote)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
                     Button("準備状態を確認") { jit.run(.prepare) }
                         .disabled(jit.running)
                     Button("DDIキャッシュをリセット") { jit.run(.reset) }
@@ -591,6 +674,7 @@ struct AppNextJITSection: View {
                     }
                 }
                 .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle(isOn: $jit.forceScript) {
                     Text("TXM検出を省略してスクリプトを強制実行")
                         .font(.footnote)
@@ -617,13 +701,20 @@ struct AppNextJITSection: View {
                 if !jit.resultText.isEmpty {
                     Text(jit.resultText)
                         .font(.footnote)
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(Array(jit.logLines.suffix(20).enumerated()),
-                        id: \.offset) { _, line in
-                    Text(line)
-                        .font(.system(.footnote, design: .monospaced))
+                if !jit.logLines.isEmpty {
+                    // One Text for the whole log: per-line ForEach
+                    // with offset identity reused views as lines
+                    // shifted and the text overlapped on device
+                    // (1.3.8 video).
+                    Text(jit.logLines.suffix(20).joined(separator: "\n"))
+                        .font(.system(.caption, design: .monospaced))
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(12)
@@ -642,6 +733,11 @@ struct AppNextJITSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { jit.refreshPreflight() }
+        .onAppear {
+            jit.refreshPreflight()
+            jit.startStatusPolling()
+            jit.autoEnableIfNeeded()
+        }
+        .onDisappear { jit.stopStatusPolling() }
     }
 }
