@@ -241,13 +241,13 @@ index 8541a3a..4119256 100644
 +        NSString *chunk = [text substringWithRange:NSMakeRange(pos, match.range.location - pos)];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
-+        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore.conf" withString:@"\u0001CONF\u0001"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore.conf" withString:@"@@APPNEXT_CONF@@"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNextStore"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNextStore"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"Sidestore" withString:@"AppNextStore"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"SideTeam" withString:@"AppNextStore Team"];
 +        chunk = [chunk stringByReplacingOccurrencesOfString:@"Side Team" withString:@"AppNextStore Team"];
-+        chunk = [chunk stringByReplacingOccurrencesOfString:@"\u0001CONF\u0001" withString:@"SideStore.conf"];
++        chunk = [chunk stringByReplacingOccurrencesOfString:@"@@APPNEXT_CONF@@" withString:@"SideStore.conf"];
 +        [result appendString:chunk];
 +        [result appendString:[text substringWithRange:match.range]];
 +        pos = match.range.location + match.range.length;
@@ -255,13 +255,13 @@ index 8541a3a..4119256 100644
 +    NSString *tail = [text substringFromIndex:pos];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainers" withString:@"AppNext"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"LiveContainer" withString:@"AppNext"];
-+    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore.conf" withString:@"\u0001CONF\u0001"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore.conf" withString:@"@@APPNEXT_CONF@@"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"AltStore" withString:@"AppNextStore"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"SideStore" withString:@"AppNextStore"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"Sidestore" withString:@"AppNextStore"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"SideTeam" withString:@"AppNextStore Team"];
 +    tail = [tail stringByReplacingOccurrencesOfString:@"Side Team" withString:@"AppNextStore Team"];
-+    tail = [tail stringByReplacingOccurrencesOfString:@"\u0001CONF\u0001" withString:@"SideStore.conf"];
++    tail = [tail stringByReplacingOccurrencesOfString:@"@@APPNEXT_CONF@@" withString:@"SideStore.conf"];
 +    [result appendString:tail];
 +    return result;
 +}
