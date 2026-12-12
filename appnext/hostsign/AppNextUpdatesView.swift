@@ -93,8 +93,14 @@ struct AppNextUpdatesView: View {
     @MainActor
     private func refresh() async {
         viewModel.loadSourcesIfNeeded()
-        let defaultURL = URL(string: "https://appnext-mods-source.by-youhei.workers.dev/apps.json")!
-        if !viewModel.sources.contains(where: { $0.url == defaultURL }) {
+        // 既定ソース2件：AppNextStore（AppNextのみ）と
+        // 洋平のアプリソース（AppNext以外全部）。
+        let defaultURLs = [
+            URL(string: "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json")!,
+            URL(string: "https://appnext-mods-source.by-youhei.workers.dev/apps.json")!,
+        ]
+        for defaultURL in defaultURLs
+        where !viewModel.sources.contains(where: { $0.url == defaultURL }) {
             _ = await viewModel.addSource(from: defaultURL.absoluteString)
         }
         await viewModel.refreshAllSources()
