@@ -246,6 +246,29 @@ def step_hostsign(tree, hostsign_dir):
     replace_in_file(settings, [(anchor, insertion, 1)],
                     'settings hostsign link')
 
+    # AppNext: アップデートタブ（アプリと調整の間）。
+    shared = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                          'Shared.swift')
+    replace_in_file(shared, [
+        ('    case apps\n    case tweaks',
+         '    case apps\n    case updates\n    case tweaks', 1),
+    ], 'tab identifier updates')
+    tabview = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                           'LCTabView.swift')
+    tweaks_anchor = """            if DataManager.shared.model.multiLCStatus != 2 {
+                LCTweaksView()"""
+    updates_tab = """            if DataManager.shared.model.multiLCStatus != 2 {
+                AppNextUpdatesView()
+                    .tabItem {
+                        Label("アップデート", systemImage: "arrow.down.circle")
+                    }
+                    .tag(LCTabIdentifier.updates)
+            }
+""" + tweaks_anchor
+    replace_in_file(tabview, [(tweaks_anchor, updates_tab, 1)],
+                    'updates tab')
+    log('  updates tab installed (between apps and tweaks)')
+
     # SwiftPM dependencies on the LiveContainerSwiftUI target.
     pbx_path = os.path.join(tree, 'LiveContainer.xcodeproj',
                             'project.pbxproj')
