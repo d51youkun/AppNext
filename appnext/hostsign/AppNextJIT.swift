@@ -200,6 +200,28 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         }
         consider(documents.appendingPathComponent(
             "SideStore/Documents/PairingFile_RemoteRP.plist"))
+        // AppNext2/3 containers have their own Documents, so a
+        // pairing file placed from the primary AppNext is invisible
+        // there. Also search the shared app-group container.
+        for group in ["group.com.SideStore.SideStore",
+                      "group.com.rileytestut.AltStore"] {
+            guard let shared = FileManager.default
+                .containerURL(forSecurityApplicationGroupIdentifier: group)
+            else { continue }
+            let sharedPairing = shared.appendingPathComponent(
+                "ペアリングファイル", isDirectory: true)
+            if let files = try? FileManager.default.contentsOfDirectory(
+                at: sharedPairing, includingPropertiesForKeys: nil) {
+                for file in files
+                where file.pathExtension.lowercased() == "plist" {
+                    consider(file)
+                }
+            }
+            consider(shared.appendingPathComponent(
+                "PairingFile_RemoteRP.plist"))
+            consider(shared.appendingPathComponent(
+                "SideStore/Documents/PairingFile_RemoteRP.plist"))
+        }
         guard let best = candidates.max(by: { $0.2 < $1.2 }) else {
             return nil
         }
@@ -224,7 +246,8 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             lines.append("✅ ペアリングファイル: あります（\(pairing.name)）")
         } else {
             lines.append("⚠️ ペアリングファイル: RemotePairing形式がありません。"
-                         + "下の「ペアリングファイル」から配置してください")
+                         + "「署名・インストール」の「ペアリングファイル」"
+                         + "から配置してください")
         }
         lines.append(Self.isDebugged
             ? "✅ JIT: デバッガ接続中（有効な可能性が高い状態）"
