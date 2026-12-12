@@ -209,7 +209,7 @@ index 8541a3a..4119256 100644
      return LCSharedUtils.appGroupID;
  }
  
-@@ -96,11 +100,138 @@ static id SSSceneObserver;
+@@ -96,11 +100,172 @@ static id SSSceneObserver;
  
  @end
  
