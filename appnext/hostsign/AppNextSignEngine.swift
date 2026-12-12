@@ -2,8 +2,12 @@
 //  AppNextSignEngine.swift
 //  AppNext host-side signing / install / refresh.
 //
-//  Fresh implementation for AppNext. Apple ID authentication,
-//  developer-portal operations and IPA re-signing use AltSign
+//  Fresh implementation for AppNext. Apple ID login happens only in
+//  the builtin SideStore (Beta); this engine syncs the certificate
+//  and session SideStore extracted (keychain signingCertificate /
+//  appleIDAdsid / appleIDXcodeToken) so host-side install and
+//  refresh use the same certificate. Developer-portal operations
+//  and IPA re-signing use AltSign
 //  (SideStore/AltSign, SwiftPM). On-device installation uses
 //  minimuxer (SideStore/minimuxer, SwiftPM) over LocalDevVPN with
 //  the pairing file the host already keeps. Imported certificate
@@ -98,6 +102,12 @@ final class AppNextSignEngine: ObservableObject {
 
     private init() {
         loadManagedApps()
+        // Load the stored certificate first so the SideStore sync in
+        // refreshImportedDescription compares against it.
+        if let storedData = keychainReadData("certificateP12"),
+           let stored = try? ALTCertificate(p12Data: storedData, password: "") {
+            certificate = stored
+        }
         refreshImportedDescription()
         if let teamID = keychainRead("teamID"),
            let teamName = keychainRead("teamName") {
@@ -106,12 +116,8 @@ final class AppNextSignEngine: ObservableObject {
         if let serial = keychainRead("certificateSerial") {
             certificateDescription = "保存済み証明書: \(serial)"
         }
-        // Load the stored certificate so signing/refresh can use it
-        // after a relaunch without extracting it again.
-        if let storedData = keychainReadData("certificateP12"),
-           let stored = try? ALTCertificate(p12Data: storedData, password: "") {
-            certificate = stored
-        }
+        // SideStore login is the source of truth for the certificate.
+        syncSideStoreCertificate()
     }
 
     // MARK: - Paths
@@ -178,31 +184,169 @@ final class AppNextSignEngine: ObservableObject {
 
     // MARK: - Keychain (host's own slots)
 
-    private func keychainWrite(_ account: String, _ data: Data?) {
+    private func keychainWrite(service: String, account: String, data: Data?) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
         ]
         SecItemDelete(query as CFDictionary)
         guard let data else { return }
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecAttrSynchronizable as String] = true
         SecItemAdd(add as CFDictionary, nil)
     }
 
-    private func keychainReadData(_ account: String) -> Data? {
+    private func keychainWrite(_ account: String, _ data: Data?) {
+        keychainWrite(service: keychainService, account: account, data: data)
+    }
+
+    private func keychainReadData(service: String, account: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
         return item as? Data
+    }
+
+    private func keychainReadData(_ account: String) -> Data? {
+        keychainReadData(service: keychainService, account: account)
+    }
+
+    // MARK: - SideStore certificate / session sync
+
+    /// SideStore stores its keychain items under a service name that
+    /// depends on swizzle timing (host ID or its own ID); check both.
+    /// The AltStore-era service is read as a migration fallback.
+    private let sideStoreServices = ["com.kdt.livecontainer",
+                                     "com.SideStore.SideStore"]
+    private let legacyStoreService = "com.rileytestut.AltStore"
+
+    private func sideStoreKeychainRead(_ account: String) -> Data? {
+        for service in sideStoreServices + [legacyStoreService] {
+            if let data = keychainReadData(service: service, account: account),
+               !data.isEmpty {
+                return data
+            }
+        }
+        return nil
+    }
+
+    /// The certificate SideStore extracted on Apple ID login.
+    /// SideStore encrypts the p12 with the serial number as password
+    /// and stores that password in signingCertificatePassword.
+    func readSideStoreCertificate() -> ALTCertificate? {
+        for service in sideStoreServices + [legacyStoreService] {
+            guard let data = keychainReadData(service: service,
+                                              account: "signingCertificate"),
+                  !data.isEmpty else { continue }
+            let storedPassword = keychainReadData(
+                service: service, account: "signingCertificatePassword")
+                .flatMap { String(data: $0, encoding: .utf8) }
+            var candidates: [String?] = []
+            if let storedPassword, !storedPassword.isEmpty {
+                candidates.append(storedPassword)
+            }
+            candidates.append("")
+            candidates.append(nil)
+            for password in candidates {
+                if let cert = try? ALTCertificate(p12Data: data, password: password),
+                   !cert.serialNumber.isEmpty {
+                    return cert
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Seed SideStore's slots (its own format: p12 password = serial
+    /// number) so signing in there reuses this certificate instead of
+    /// creating a new one. Never revokes anything.
+    private func writeSideStoreCertificate(_ cert: ALTCertificate) {
+        guard let stored = try? cert.encryptedP12Data(password: cert.serialNumber)
+        else { return }
+        for service in sideStoreServices {
+            keychainWrite(service: service, account: "signingCertificate",
+                          data: stored)
+            keychainWrite(service: service,
+                          account: "signingCertificatePassword",
+                          data: cert.serialNumber.data(using: .utf8))
+            keychainWrite(service: service,
+                          account: "importedCert_\(cert.serialNumber)",
+                          data: stored)
+        }
+    }
+
+    /// Adopt the SideStore certificate when it changed; seed
+    /// SideStore from the host certificate when it has none.
+    func syncSideStoreCertificate() {
+        if let sideStoreCert = readSideStoreCertificate() {
+            if certificate?.serialNumber != sideStoreCert.serialNumber {
+                do {
+                    try storeCertificate(sideStoreCert)
+                    certificateDescription =
+                        "証明書: \(sideStoreCert.serialNumber)（SideStoreで取得）"
+                    log("SideStoreの証明書を取り込みました: \(sideStoreCert.serialNumber)。JITレスにも配置しました")
+                } catch {
+                    log("SideStoreの証明書を取り込めませんでした: \(error.localizedDescription)")
+                }
+            }
+        } else if let certificate {
+            writeSideStoreCertificate(certificate)
+        }
+    }
+
+    /// Rebuild the developer-portal session from the credentials
+    /// SideStore stored on login (adsid + Xcode token), so host-side
+    /// install/refresh work after a SideStore-only login.
+    private func ensureSideStoreSession() async throws {
+        if session != nil, team != nil { return }
+        syncSideStoreCertificate()
+        guard let emailData = sideStoreKeychainRead("appleIDEmailAddress"),
+              let email = String(data: emailData, encoding: .utf8),
+              let adsidData = sideStoreKeychainRead("appleIDAdsid"),
+              let adsid = String(data: adsidData, encoding: .utf8),
+              let tokenData = sideStoreKeychainRead("appleIDXcodeToken"),
+              let token = String(data: tokenData, encoding: .utf8),
+              !email.isEmpty, !adsid.isEmpty, !token.isEmpty else {
+            throw AppNextSignError.message(
+                "SideStoreでApple IDにログインしてください。ログインすると証明書が抽出され、本体側の署名・リフレッシュにも使えます")
+        }
+        let anisette = try await fetchAnisetteData()
+        let account = ALTAccount()
+        account.appleID = email
+        account.identifier = adsid
+        let session = ALTAppleAPISession(dsid: adsid, authToken: token,
+                                         anisetteData: anisette,
+                                         xcodeVersion: xcodeVersion)
+        let teams: [ALTTeam] = try await withCheckedThrowingContinuation { continuation in
+            ALTAppleAPI.shared.fetchTeams(for: account, session: session) { teams, error in
+                if let teams, !teams.isEmpty {
+                    continuation.resume(returning: teams)
+                } else {
+                    continuation.resume(throwing: error ?? AppNextSignError.message(
+                        "チームを取得できませんでした。SideStoreで再度ログインしてください"))
+                }
+            }
+        }
+        let chosen = teams.first(where: { $0.type == .free }) ?? teams[0]
+        self.account = account
+        self.session = session
+        team = chosen
+        appleID = email
+        teamDescription = "\(chosen.name) (\(chosen.identifier))"
+        keychainWrite("teamID", chosen.identifier.data(using: .utf8))
+        keychainWrite("teamName", chosen.name.data(using: .utf8))
+        log("SideStoreのログイン情報でセッションを引き継ぎました: \(email) / チーム \(teamDescription)")
     }
 
     private func keychainRead(_ account: String) -> String? {
@@ -361,6 +505,9 @@ final class AppNextSignEngine: ObservableObject {
         // nothing is revoked.
         let portalCerts = try await fetchCertificates(team: team, session: session)
         var candidates: [(ALTCertificate, String)] = []
+        if let sideStoreCert = readSideStoreCertificate() {
+            candidates.append((sideStoreCert, "SideStoreの証明書"))
+        }
         if let storedData = keychainReadData("certificateP12"),
            let stored = try? ALTCertificate(p12Data: storedData, password: "") {
             candidates.append((stored, "保存済み証明書"))
@@ -469,8 +616,10 @@ final class AppNextSignEngine: ObservableObject {
         certificateDescription = "証明書: \(cert.serialNumber)"
         log("証明書を保存しました: \(cert.serialNumber)")
         try exportCertificate(cert)
-        // Also place it where the host's JIT-less signer reads it.
+        // Also place it where the host's JIT-less signer reads it,
+        // and seed SideStore so its next login reuses this cert.
         placeCertificateForJITLess(cert)
+        writeSideStoreCertificate(cert)
     }
 
     private func exportCertificate(_ cert: ALTCertificate) throws {
@@ -485,6 +634,7 @@ final class AppNextSignEngine: ObservableObject {
     // MARK: - Imported certificate packages (E-Sign style)
 
     func refreshImportedDescription() {
+        syncSideStoreCertificate()
         restoreImportedCertificateFromKeychainIfNeeded()
         let pairs = importedPairs()
         let certs = allImportedCertificates()
@@ -676,7 +826,7 @@ final class AppNextSignEngine: ObservableObject {
     /// portal lists for the team so signing/refresh use it right away.
     private func adoptImportedCertificateIfPossible() async {
         guard let team, let session else {
-            log("プロファイルが一致するアプリはそのまま署名できます。一致しないアプリはApple IDでログインすると、この証明書でプロファイルを取得して署名・リフレッシュできます")
+            log("プロファイルが一致するアプリはそのまま署名できます。一致しないアプリはSideStoreでApple IDにログインすると、この証明書でプロファイルを取得して署名・リフレッシュできます")
             return
         }
         do {
@@ -759,10 +909,15 @@ final class AppNextSignEngine: ObservableObject {
 
     private func collectFiles(extensions: Set<String>) -> [URL] {
         var roots = [certificateDirectory, documentsURL]
-        // Profiles kept by the certificate-folder import in the app group.
-        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.rileytestut.AltStore") {
-            roots.append(groupURL.appendingPathComponent("ImportedCertificates", isDirectory: true))
-            roots.append(groupURL.appendingPathComponent("AppGroup/group.com.rileytestut.AltStore/ImportedCertificates", isDirectory: true))
+        // Profiles kept by the certificate-folder import (SideStore
+        // guest home and the real app-group container).
+        roots.append(documentsURL.appendingPathComponent(
+            "SideStore/AppGroup/group.com.SideStore.SideStore/ImportedCertificates",
+            isDirectory: true))
+        if let groupURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.com.SideStore.SideStore") {
+            roots.append(groupURL.appendingPathComponent(
+                "ImportedCertificates", isDirectory: true))
         }
         var results: [URL] = []
         for root in roots {
@@ -847,10 +1002,6 @@ final class AppNextSignEngine: ObservableObject {
         defaults.set("", forKey: "LCCertificatePassword")
         defaults.set(Date(), forKey: "LCCertificateUpdateDate")
         UserDefaults.standard.set("", forKey: "LCCertificatePassword")
-        if let legacy = UserDefaults(suiteName: "group.com.rileytestut.AltStore") {
-            legacy.set(p12, forKey: "LCCertificateData")
-            legacy.set("", forKey: "LCCertificatePassword")
-        }
         log("JITレスに配置しました: \(cert.serialNumber)")
         refreshJITLessDescription()
     }
@@ -901,9 +1052,24 @@ final class AppNextSignEngine: ObservableObject {
                 }
             }
         }
+        // SideStore keeps its pairing file in its own Documents.
+        let guestDocs = documentsURL.appendingPathComponent(
+            "SideStore/Documents", isDirectory: true)
+        for name in ["PairingFile_RemoteRP.plist",
+                     "PairingFile_Lockdown.plist",
+                     "ALTPairingFile.mobiledevicepairing"] {
+            let file = guestDocs.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: file),
+                  validPairingData(data) else { continue }
+            let date = (try? file.resourceValues(
+                forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            if best == nil || date > best!.2 {
+                best = (data, name, date)
+            }
+        }
         if let best { return (best.0, best.1) }
-        // Fall back to the store's keychain slot (what StikDebug /
-        // the builtin store already paired with).
+        // Migration fallback: the AltStore-era keychain slot.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.rileytestut.AltStore.Local",
@@ -944,19 +1110,21 @@ final class AppNextSignEngine: ObservableObject {
             let dest = pairingDirectory.appendingPathComponent(name)
             try data.write(to: dest, options: .atomic)
             // Pin it so the builtin store seeding uses exactly this
-            // file, and write the store keychain slot right away so
-            // both the host and the store recognize it immediately.
+            // file, and write SideStore's own Documents copy right
+            // away so both sides recognize it immediately.
             LCUtils.appGroupUserDefault.set(name, forKey: "ACPPairingFilePinnedName")
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: "com.rileytestut.AltStore.Local",
-                kSecAttrAccount as String: "devicePairingFile",
-            ]
-            SecItemDelete(query as CFDictionary)
-            var add = query
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(add as CFDictionary, nil)
+            if let plist = try? PropertyListSerialization.propertyList(
+                    from: data, options: [], format: nil) as? [String: Any] {
+                let guestName = plist["private_key"] != nil
+                    ? "PairingFile_RemoteRP.plist"
+                    : "PairingFile_Lockdown.plist"
+                let guestDocs = documentsURL.appendingPathComponent(
+                    "SideStore/Documents", isDirectory: true)
+                try? FileManager.default.createDirectory(
+                    at: guestDocs, withIntermediateDirectories: true)
+                try? data.write(to: guestDocs.appendingPathComponent(guestName),
+                                options: .atomic)
+            }
             minimuxerStarted = false
             log("ペアリングファイルを配置しました: \(name)（本体・内蔵ストア共通）")
         } catch {
@@ -989,6 +1157,7 @@ final class AppNextSignEngine: ObservableObject {
     private func pairingFileContents() throws -> String {
         let dirs = [
             documentsURL.appendingPathComponent("ペアリングファイル", isDirectory: true),
+            documentsURL.appendingPathComponent("SideStore/Documents", isDirectory: true),
             documentsURL.appendingPathComponent("AltContainerPairing", isDirectory: true),
             documentsURL,
         ]
@@ -1249,18 +1418,21 @@ final class AppNextSignEngine: ObservableObject {
             return
         }
 
-        // 2) Apple ID signing. The certificate may be the imported
-        //    one: adopt it via the portal list when needed (this is
-        //    also how refresh works with an imported certificate
-        //    whose profile does not match the bundle ID).
-        if certificate == nil, team != nil, session != nil {
+        // 2) Apple ID signing via the SideStore login: sync the
+        //    certificate SideStore extracted and rebuild the portal
+        //    session from its stored credentials.
+        syncSideStoreCertificate()
+        if session == nil || team == nil {
+            try await ensureSideStoreSession()
+        }
+        if certificate == nil {
             await adoptImportedCertificateIfPossible()
         }
         guard let team, let session, let certificate else {
             if !allImportedCertificates().isEmpty {
-                throw AppNextSignError.message("インポートした証明書はありますが、このアプリに一致するプロファイルがありません。Apple IDでログインすると、その証明書でプロファイルを取得して署名・リフレッシュできます")
+                throw AppNextSignError.message("インポートした証明書はありますが、このアプリに一致するプロファイルがありません。SideStoreでApple IDにログインすると、その証明書でプロファイルを取得して署名・リフレッシュできます")
             }
-            throw AppNextSignError.message("署名できる証明書がありません。既存の証明書をインポートするか、Apple IDでサインインして証明書を取り出してください")
+            throw AppNextSignError.message("署名できる証明書がありません。SideStoreでApple IDにログインするか、既存の証明書をインポートしてください")
         }
         try await ensureDeviceRegistered(team: team, session: session)
         let suffix = team.type == .free ? ".\(team.identifier)" : ""
@@ -1292,7 +1464,7 @@ final class AppNextSignEngine: ObservableObject {
         log("署名整合性: プロファイル=\(profile.bundleIdentifier) チーム=\(profile.teamIdentifier) 対象=\(bundleID)")
         log("エンタイトルメント: \(profile.entitlements)")
         if bundleID == "com.kdt.livecontainer" {
-            log("AppNext本体のリフレッシュ: アプリグループに group.com.rileytestut.AltStore が無いと内蔵ストアのデータが見えなくなる場合があります")
+            log("AppNext本体のリフレッシュ: アプリグループに group.com.SideStore.SideStore が無いとSideStoreのデータが見えなくなる場合があります")
         }
     }
 
