@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Package AppNext: transformed LiveContainer host (full source build)
-+ builtin AltStore + StikDebug.
++ builtin SideStore (Beta) + StikDebug.
 
-The builtin store is the official AltStore converted to
-SideStoreApp.framework (dylibify), with Japanese localization assets,
-display name AppNext and the AppNext icon. Its colors and UI are
-intentionally left stock (no Assets.car color patches, no named-color
-hook). Login is AltStore's own; the default source is the AppNext
-source only (redirect hook in SideStoreSupport). Bundle IDs, group
-IDs and existing URL schemes are unchanged.
+The builtin store is the official SideStore nightly (the Beta build
+LiveContainer+SideStore ships) converted to SideStoreApp.framework
+(dylibify). Its name and icon stay SideStore; the default color is
+patched to blue in Assets.car and Japanese localization assets are
+installed. Apple ID login is SideStore's own mechanism; the
+certificate it extracts is bridged to the host (SideStoreSupport
+hooks). Bundle IDs, group IDs and existing URL schemes are unchanged.
 """
 import argparse
 import glob
@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nibtool import process_nib  # noqa: E402
 
 NEW_NAME = 'AppNext'
-APP_GROUP = 'group.com.rileytestut.AltStore'
+APP_GROUP = 'group.com.SideStore.SideStore'
 URL_RE = re.compile(r'https?://[^\s)\]]+')
 
 
@@ -51,8 +51,8 @@ def rebrand(text):
     tmp = URL_RE.sub(stash, text)
     tmp = tmp.replace('LiveContainers', NEW_NAME)
     tmp = tmp.replace('LiveContainer', NEW_NAME)
-    tmp = tmp.replace('SideStore', NEW_NAME)
-    tmp = tmp.replace('AltStore', NEW_NAME)
+    # The builtin store keeps its SideStore name.
+    tmp = tmp.replace('AltStore', 'SideStore')
     for i, u in enumerate(urls):
         tmp = tmp.replace(f'\x00URL{i}\x00', u)
     return tmp
@@ -262,12 +262,20 @@ def step_host(app, version, assets):
     schemes = []
     for t in info.get('CFBundleURLTypes', []):
         schemes += t.get('CFBundleURLSchemes', [])
-    for scheme, name in (('altstore', 'AppNext General'),
+    for scheme, name in (('sidestore', 'SideStore General'),
+                         ('sidestore-com.kdt.livecontainer',
+                          'SideStore AppNext'),
+                         ('altstore', 'AppNext General'),
                          ('altstore-classic', 'AppNext Classic')):
         if scheme not in schemes:
             info.setdefault('CFBundleURLTypes', []).append(
                 {'CFBundleTypeRole': 'Editor', 'CFBundleURLName': name,
                  'CFBundleURLSchemes': [scheme]})
+    for key in ('INIntentsSupported', 'NSUserActivityTypes'):
+        values = info.setdefault(key, [])
+        for intent in ('RefreshAllIntent', 'ViewAppIntent'):
+            if intent not in values:
+                values.append(intent)
     for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
         icons = info.get(key)
         if not icons:
@@ -285,7 +293,7 @@ def step_host(app, version, assets):
                          ('AppIconGrey76x76@2x~ipad.png', 152, True)):
         shutil.copyfile(icon_src(assets, px, grey), os.path.join(app, fn))
     log(f'host: {NEW_NAME} {version}, ALTAppGroups=[{APP_GROUP}], '
-        'altstore schemes, file-based icons')
+        'sidestore schemes, file-based icons')
 
 
 OLDSTYLE_RE = re.compile(r'("(?:[^"\\]|\\.)*"\s*=\s*)"((?:[^"\\]|\\.)*)"(\s*;)')
@@ -338,60 +346,73 @@ def _nib_transform(payload):
     return None
 
 
-def step_store(app, altstore_app, assets, dylibify, ldid, lcappinfo):
+def _color_quad(r, g, b):
+    return struct.pack('<4d', r / 255.0, g / 255.0, b / 255.0, 1.0)
+
+
+def patch_assets_car_blue(path):
+    """SideStore default color: purple/teal -> blue (#007AFF family).
+
+    The named colors live in Assets.car as float64 RGBA quads. Counts
+    are asserted so an upstream asset change fails the build instead
+    of silently shipping the stock purple default.
+    """
+    data = open(path, 'rb').read()
+    replacements = [
+        ((164, 5, 250), (0, 122, 255), 1),      # Primary purple
+        ((111, 180, 159), (64, 156, 255), 1),   # GradientTop light
+        ((1, 128, 132), (0, 122, 255), 2),      # Gradient teal
+        ((2, 82, 103), (0, 64, 221), 1),        # GradientBottom dark
+    ]
+    for old, new, expected in replacements:
+        old_q, new_q = _color_quad(*old), _color_quad(*new)
+        found = data.count(old_q)
+        if found != expected:
+            fail(f'Assets.car color {old}: found {found}, '
+                 f'expected {expected} (upstream assets drifted)')
+        data = data.replace(old_q, new_q)
+    if _color_quad(164, 5, 250) in data or _color_quad(0, 122, 255) not in data:
+        fail('Assets.car blue patch did not take')
+    open(path, 'wb').write(data)
+    log('  store Assets.car: default color purple/teal -> blue #007AFF')
+
+
+def step_store(app, sidestore_app, assets, dylibify, ldid, lcappinfo):
     ssfw = os.path.join(app, 'Frameworks', 'SideStoreApp.framework')
-    info = dylibify_convert(altstore_app, ssfw, dylibify, ldid, 'store')
-    if info.get('CFBundleIdentifier') != 'com.rileytestut.AltStore':
+    info = dylibify_convert(sidestore_app, ssfw, dylibify, ldid, 'store')
+    if info.get('CFBundleIdentifier') != 'com.SideStore.SideStore':
         fail(f"store bundle ID drifted: {info.get('CFBundleIdentifier')}")
+    store_version = info.get('CFBundleShortVersionString', '')
+    if not store_version.startswith('0.7.0-'):
+        fail(f'store is not a SideStore Beta nightly: {store_version}')
     plugins = os.path.join(ssfw, 'PlugIns')
     if os.path.isdir(plugins):
         shutil.rmtree(plugins)
     if lcappinfo and os.path.exists(lcappinfo):
         shutil.copyfile(lcappinfo, os.path.join(ssfw, 'LCAppInfo.plist'))
 
-    # Japanese localization assets (classic-ja), brand values -> AppNext.
-    ja_map = [
-        ('store-Localizable.strings', 'ja.lproj/Localizable.strings'),
-        ('store-Main.strings', 'ja.lproj/Main.strings'),
-        ('core-Localizable.strings',
-         'Frameworks/AltStoreCore.framework/ja.lproj/Localizable.strings'),
-    ]
-    for src_name, rel in ja_map:
-        dst = os.path.join(ssfw, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(os.path.join(assets, 'ja', src_name), dst)
-        n = rebrand_oldstyle_strings(dst)
-        log(f'  store {rel}: ja installed, {n} brand values rebranded')
+    # Japanese localization assets for SideStore (Beta). The name
+    # SideStore is kept as-is in every value.
+    ja_dst = os.path.join(ssfw, 'ja.lproj', 'Localizable.strings')
+    os.makedirs(os.path.dirname(ja_dst), exist_ok=True)
+    shutil.copyfile(os.path.join(assets, 'ja',
+                                 'sidestore-Localizable.strings'), ja_dst)
+    n = rebrand_oldstyle_strings(ja_dst)
+    log(f'  store ja.lproj/Localizable.strings: ja installed, '
+        f'{n} brand values adjusted')
+
+    patch_assets_car_blue(os.path.join(ssfw, 'Assets.car'))
 
     p = os.path.join(ssfw, 'Info.plist')
     info = load_plist(p)
-    info['CFBundleName'] = NEW_NAME
-    info['CFBundleDisplayName'] = NEW_NAME
+    # Name and icon stay SideStore (user direction); only the
+    # local-network purpose string is localized.
+    info['CFBundleName'] = 'SideStore'
+    info['CFBundleDisplayName'] = 'SideStore'
     info['NSLocalNetworkUsageDescription'] = (
-        'AppNextは、AltServerを見つけて通信するためにローカルネットワークを'
-        '使用します。')
-    for key, files in (('CFBundleIcons', ['AppIcon60x60']),
-                       ('CFBundleIcons~ipad',
-                        ['AppIcon60x60', 'AppIcon76x76'])):
-        icons = info.get(key, {})
-        prim = icons.get('CFBundlePrimaryIcon', {})
-        prim.pop('CFBundleIconName', None)
-        prim['CFBundleIconFiles'] = files
-        icons['CFBundlePrimaryIcon'] = prim
-        info[key] = icons
+        'SideStoreは、アプリのインストールとリフレッシュのために'
+        'ローカルネットワークを使用します。')
     save_plist(info, p)
-    for fn, px in (('AppIcon60x60@2x.png', 120),
-                   ('AppIcon60x60@3x.png', 180),
-                   ('AppIcon76x76@2x~ipad.png', 152)):
-        shutil.copyfile(icon_src(assets, px), os.path.join(ssfw, fn))
-    orig_icon = os.path.join(ssfw, 'Original60x60@2x.png')
-    if os.path.exists(orig_icon):
-        os.remove(orig_icon)
-    alt_icons = os.path.join(ssfw, 'AltIcons.plist')
-    if os.path.exists(alt_icons):
-        d = load_plist(alt_icons)
-        d = walk_strings(d, lambda s: rebrand(s) if s != 'Original' else s)
-        save_plist(d, alt_icons)
     changed = 0
     for fp in glob.glob(os.path.join(ssfw, '**', '*.nib'), recursive=True):
         raw = open(fp, 'rb').read()
@@ -403,13 +424,13 @@ def step_store(app, altstore_app, assets, dylibify, ldid, lcappinfo):
         if out != raw:
             open(fp, 'wb').write(out)
             changed += 1
-    log(f'  store: name/icon AppNext, nib brand texts in {changed} files; '
-        'colors/UI left stock')
+    log(f'  store: SideStore name/icon kept, blue default, '
+        f'nib brand texts in {changed} files')
     regenerate_cr_generic(ssfw, 'store framework')
 
 
-def step_widget_and_intents(app, altstore_app, ldid, adhoc_ent):
-    src = os.path.join(altstore_app, 'PlugIns', 'AltWidgetExtension.appex')
+def step_widget_and_intents(app, sidestore_app, ldid, adhoc_ent):
+    src = os.path.join(sidestore_app, 'PlugIns', 'AltWidgetExtension.appex')
     dst = os.path.join(app, 'PlugIns', 'LiveWidgetExtension.appex')
     if os.path.isdir(src):
         if os.path.exists(dst):
@@ -418,8 +439,8 @@ def step_widget_and_intents(app, altstore_app, ldid, adhoc_ent):
         shutil.copytree(src, dst, symlinks=True)
         p = os.path.join(dst, 'Info.plist')
         info = load_plist(p)
-        info['CFBundleDisplayName'] = NEW_NAME
-        info['CFBundleName'] = NEW_NAME
+        info['CFBundleDisplayName'] = 'SideStore'
+        info['CFBundleName'] = 'SideStore'
         info['CFBundleIdentifier'] = 'com.kdt.livecontainer.LiveWidget'
         old_exe = info.get('CFBundleExecutable', 'AltWidgetExtension')
         info['CFBundleExecutable'] = 'LiveWidgetExtension'
@@ -435,12 +456,12 @@ def step_widget_and_intents(app, altstore_app, ldid, adhoc_ent):
         else:
             subprocess.run([ldid, '-S', exe], check=True)
         regenerate_cr_generic(dst, 'widget appex')
-        log('  widget: AltStore widget as LiveWidgetExtension, AppNext')
+        log('  widget: SideStore widget as LiveWidgetExtension')
     for fn in ('Intents.intentdefinition', 'ViewApp.intentdefinition'):
-        src_f = os.path.join(altstore_app, fn)
+        src_f = os.path.join(sidestore_app, fn)
         if os.path.exists(src_f):
             shutil.copyfile(src_f, os.path.join(app, fn))
-    meta_src = os.path.join(altstore_app, 'Metadata.appintents')
+    meta_src = os.path.join(sidestore_app, 'Metadata.appintents')
     if os.path.isdir(meta_src):
         meta_dst = os.path.join(app, 'Metadata.appintents')
         if os.path.exists(meta_dst):
@@ -450,14 +471,17 @@ def step_widget_and_intents(app, altstore_app, ldid, adhoc_ent):
         actions = os.path.join(meta_dst, 'extract.actionsdata')
         if os.path.exists(actions):
             data = open(actions, 'rb').read()
-            data = data.replace(
-                b'8AltStore20RefreshAllAppsIntentV',
-                b'16SideStoreSupport20RefreshAllAppsIntentV')
-            data = data.replace(
-                b'8AltStore26RefreshAllAppsWidgetIntentV',
-                b'16SideStoreSupport26RefreshAllAppsWidgetIntentV')
+            for old, new in (
+                    (b'9SideStore20RefreshAllAppsIntentV',
+                     b'16SideStoreSupport20RefreshAllAppsIntentV'),
+                    (b'9SideStore26RefreshAllAppsWidgetIntentV',
+                     b'16SideStoreSupport26RefreshAllAppsWidgetIntentV')):
+                if data.count(old) < 1:
+                    fail(f'app-intent type {old!r} not found in '
+                         'extract.actionsdata (upstream drift)')
+                data = data.replace(old, new)
             open(actions, 'wb').write(data)
-    log('  intents: AltStore RefreshAll/ViewApp definitions installed')
+    log('  intents: SideStore RefreshAll/ViewApp definitions installed')
 
 
 def step_stikdebug(app, stikdebug_app, dylibify, ldid, lcappinfo):
@@ -598,8 +622,9 @@ def step_openssl(app, ldid):
     one nested inside SideStoreApp.framework -- outside the host
     framework's rpaths -- so 1.2.3/1.2.4 crashed at launch with
     'Library not loaded: @rpath/OpenSSL.framework/OpenSSL'. Copy the
-    store's bundled OpenSSL (3.3.3; all 207 symbols the host UI
-    imports are present) to Frameworks/ and ad-hoc sign it.
+    store's bundled OpenSSL to Frameworks/ and ad-hoc sign it.
+    The dep audit below fails the build if the host UI imports a
+    symbol the bundled OpenSSL does not provide.
     """
     dst = os.path.join(app, 'Frameworks', 'OpenSSL.framework')
     if os.path.isdir(dst):
@@ -652,7 +677,7 @@ def step_zip(build_root, out_path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--host-app', required=True)
-    ap.add_argument('--altstore-app', required=True)
+    ap.add_argument('--sidestore-app', required=True)
     ap.add_argument('--stikdebug-app', required=True)
     ap.add_argument('--dylibify', required=True)
     ap.add_argument('--ldid', default='ldid')
@@ -678,9 +703,9 @@ def main():
             shutil.rmtree(p)
 
     step_host(app, args.version, args.assets)
-    step_store(app, args.altstore_app, args.assets, args.dylibify,
+    step_store(app, args.sidestore_app, args.assets, args.dylibify,
                args.ldid, args.lcappinfo)
-    step_widget_and_intents(app, args.altstore_app, args.ldid,
+    step_widget_and_intents(app, args.sidestore_app, args.ldid,
                             args.widget_ent)
     step_stikdebug(app, args.stikdebug_app, args.dylibify, args.ldid,
                    args.lcappinfo)
