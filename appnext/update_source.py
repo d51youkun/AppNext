@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Update source/apps.json after an AppNext release: AppNext entry
-(version/size/URL/date/history), developerName = AppNext Team, a
-matching store-self entry (bundle com.SideStore.SideStore, name
-SideStore) so the builtin store's My Apps row matches the bundled
-SideStore Beta, and a
-Japanese news item. Other apps are left untouched."""
+(version/size/URL/date/history), developerName = AppNext Team, the
+source name AppNextStore, and a Japanese news item. The store-self
+entry (com.SideStore.SideStore) is dropped per user direction
+(「SideStoreいらん」); the AppNext entry stays. Other apps are left
+untouched."""
 import argparse
 import datetime
 import json
@@ -23,15 +23,17 @@ def main():
     args = ap.parse_args()
 
     data = json.load(open(args.source, encoding='utf-8'))
+    data['name'] = 'AppNextStore'
     now = datetime.datetime.now(datetime.timezone.utc)
     iso = now.strftime('%Y-%m-%dT%H:%M:%SZ')
     desc = (f'AppNext {args.version}：上流 LiveContainer '
             f'({args.upstream}) に追随した自動ビルドです。内蔵ストアは '
-            f'SideStore Beta（{args.store_version}、名前は SideStore のまま、'
-            'デフォルト色は青、日本語表示）。Apple ID ログインは '
+            f'SideStore Beta（{args.store_version}、デフォルト色は青、'
+            '日本語表示）。Apple ID ログインは '
             'SideStore の仕組みで行い、抽出された証明書は JITレス配置と'
             '本体側の署名・リフレッシュに自動で使われます。'
-            'StikDebug 同梱。')
+            'ログイン時の anisette 設定（リモートサーバー＋Client Info）は'
+            '初回起動時に自動で整えます。StikDebug 同梱。')
 
     apps = data.setdefault('apps', [])
     host = next((a for a in apps
@@ -62,41 +64,11 @@ def main():
     })
     host['versions'] = versions[:10]
 
-    # Drop the AltStore-era store-self entry.
+    # Drop store-self entries (AltStore-era and SideStore): the
+    # builtin store must not list itself in the source.
     apps[:] = [a for a in apps
-               if a.get('bundleIdentifier') != 'com.rileytestut.AltStore']
-    # Store-self entry: same version as the bundled SideStore Beta
-    # so no update is offered for it; the name stays SideStore.
-    store = next((a for a in apps if a.get('bundleIdentifier')
-                  == 'com.SideStore.SideStore'), None)
-    entry = {
-        'name': 'SideStore',
-        'bundleIdentifier': 'com.SideStore.SideStore',
-        'developerName': 'SideStore Team',
-        'subtitle': 'AppNext 内蔵 SideStore',
-        'localizedDescription': 'AppNext に内蔵された SideStore（Beta）です。'
-                                'Apple ID ログインと証明書の抽出はここで行います。'
-                                'アップデートは AppNext 本体側で行います。',
-        'version': args.store_version,
-        'versionDate': iso,
-        'versionDescription': desc,
-        'downloadURL': args.url,
-        'iconURL': ICON,
-        'tintColor': '#007AFF',
-        'size': args.size,
-        'versions': [{
-            'version': args.store_version,
-            'date': iso,
-            'localizedDescription': desc,
-            'downloadURL': args.url,
-            'size': args.size,
-            'buildVersion': args.store_version,
-        }],
-    }
-    if store is None:
-        apps.insert(1, entry)
-    else:
-        store.update(entry)
+               if a.get('bundleIdentifier') not in
+               ('com.rileytestut.AltStore', 'com.SideStore.SideStore')]
 
     news = data.setdefault('news', [])
     news = [n for n in news
