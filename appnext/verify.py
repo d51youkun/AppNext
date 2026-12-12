@@ -518,6 +518,9 @@ def main():
     check('built-in JIT one-tap UI trace',
           'JITを有効化（1タップ）'.encode('utf-8') in lcsui
           or 'JITを有効化（1タップ）'.encode('utf-16-le') in lcsui)
+    check('JIT auto-enable trace',
+          b'AppNextJITAutoEnable' in lcsui
+          and b'autoEnableIfNeeded' in lcsui)
     check('pairing export trace',
           'ペアリングファイルを取り出す'.encode('utf-8') in lcsui
           or 'ペアリングファイルを取り出す'.encode('utf-16-le') in lcsui)
