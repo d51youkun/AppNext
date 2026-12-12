@@ -247,11 +247,16 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             // Envelope transport: this process already runs the
             // LivePlugIn server, so the helper will be diverted to
             // LivePlugInMain and read its request from there.
-            let launch = LCLivePlugIn(
+            guard let launch = LCLivePlugIn(
                 uuid: UUID(),
-                configuration: ["appnextJIT": request])
+                configuration: ["appnextJIT": request]) else {
+                finish(ok: false,
+                       message: "ヘルパーを起動できませんでした。"
+                           + "もう一度試してください")
+                return
+            }
             launch.jitEventHandler = { [weak self] event in
-                guard let json = event["json"] as? String else { return }
+                guard let json = event?["json"] as? String else { return }
                 Task { @MainActor in self?.handleEvent(json: json) }
             }
             self.launch = launch
