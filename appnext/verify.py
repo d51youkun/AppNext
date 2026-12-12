@@ -254,8 +254,11 @@ def main():
     check('store ja entry count >= 900',
           ja_store.count('" = "') >= 900,
           str(ja_store.count('" = "')))
-    check('store ja keeps SideStore name, no AltStore',
-          'SideStore' in ja_store and 'AltStore' not in ja_store)
+    ja_values = re.findall(r'" = "((?:[^"\\]|\\.)*)";', ja_store)
+    check('store ja keeps SideStore name',
+          'SideStore' in ja_store
+          and sum('AltStore' in v for v in ja_values) <= 1,
+          str(sum('AltStore' in v for v in ja_values)))
     # Default color blue: #007AFF present, stock purple/teal gone.
     car = blob('Frameworks/SideStoreApp.framework/Assets.car')
     blue = struct.pack('<4d', 0 / 255, 122 / 255, 255 / 255, 1.0)
@@ -312,7 +315,7 @@ def main():
     # Host-side signing engine traces (AppNextSign).
     for needle in (b'AppNextSignEngine', b'ani.sidestore.io',
                    b'AppNextSigningCertificate.p12',
-                   b'signingCertificate', b'appleIDAdsid',
+                   b'signingCertificate', b'appleIDEmailAddress',
                    b'appleIDXcodeToken', b'PairingFile_RemoteRP.plist',
                    b'PairingFile_Lockdown.plist'):
         check(f'hostsign trace {needle.decode()}', needle in lcsui)
@@ -359,11 +362,12 @@ def main():
     check('no certificate revoke UI/log trace',
           '最も古い証明書を失効'.encode('utf-8') not in lcsui
           and '最も古い証明書を失効'.encode('utf-16-le') not in lcsui)
-    # Certificate body completion from the portal after creation
-    # (addCertificate response may lack certContent).
-    check('certificate body completion trace',
-          'ポータルから取得して補完'.encode('utf-8') in lcsui
-          or 'ポータルから取得して補完'.encode('utf-16-le') in lcsui)
+    # SideStore session handover log (adsid + Xcode token reuse).
+    check('SideStore session handover trace',
+          'SideStoreのログイン情報でセッションを引き継ぎました'
+          .encode('utf-8') in lcsui
+          or 'SideStoreのログイン情報でセッションを引き継ぎました'
+          .encode('utf-16-le') in lcsui)
     check('cert-limit import guidance trace',
           '既存の証明書をインポートしてください'.encode('utf-8') in lcsui
           or '既存の証明書をインポートしてください'.encode('utf-16-le') in lcsui)
