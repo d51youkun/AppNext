@@ -416,6 +416,14 @@ def main():
           'JITを有効化'.encode() in swiftui
           and b'10.7.1.1' in swiftui
           and 'LocalDevVPN到達確認'.encode() in swiftui)
+    check('jit menu trace',
+          'JIT有効化'.encode() in swiftui
+          and '署名・インストール'.encode() in swiftui
+          and 'AppNextストア（署名・インストール）'.encode()
+          not in swiftui)
+    check('appnext2 recognition trace',
+          b'com.kdt.livecontainer2' in swiftui
+          and 'AppNextStoreで更新'.encode() in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
