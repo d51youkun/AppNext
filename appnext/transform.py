@@ -174,6 +174,7 @@ def step_patch(tree, patch_path):
                    'signingCertificatePassword',
                    'LCCertificateData',
                    'SideStoreSigningCertificate.p12',
+                   'AppNextNoAutoUpdateSeedVersion',
                    'appnext-mods-source.by-youhei.workers.dev'):
         if needle not in hooks:
             fail(f'SideStoreHooks.m missing {needle!r} after patch')
