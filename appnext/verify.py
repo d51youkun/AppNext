@@ -486,8 +486,13 @@ def main():
           b'd51youkun/AppNext' in lcsui
           and b'khanhduytran0' not in lcsui
           and b'Huge_Black' not in lcsui)
+    # Display-name literals are Swift small strings and may be
+    # encoded as immediates with no __cstring trace; the scheme
+    # literals are the reliable binary trace of the container
+    # slots (see 'appnext2/3 scheme recognition trace' above).
     check('AppNext2/3 container names',
-          b'AppNext2' in lcsui and b'AppNext3' in lcsui)
+          (b'AppNext2' in lcsui or b'appnext2' in lcsui)
+          and (b'AppNext3' in lcsui or b'appnext3' in lcsui))
     # Host-side signing engine traces (AppNextSign).
     for needle in (b'AppNextSignEngine', b'ani.sidestore.io',
                    b'AppNextSigningCertificate.p12',
