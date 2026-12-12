@@ -1231,7 +1231,7 @@ final class AppNextSignEngine: ObservableObject {
 
     // MARK: - Source (store) apps
 
-    private let sourceURL = "https://raw.githubusercontent.com/d51youkun/AppNext/main/source/apps.json"
+    private let sourceURL = "https://appnext-mods-source.by-youhei.workers.dev/apps.json"
 
     func loadSourceApps() async {
         guard let url = URL(string: sourceURL) else { return }
