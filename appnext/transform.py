@@ -114,6 +114,10 @@ def rebrand(text):
             protected.append(m.group(0))
             return f'\x00ID{len(protected) - 1}\x00'
         tmp = re.sub(pat, _stash, tmp)
+    tmp = tmp.replace('Pair with SideStore', 'Pair with AppNext')
+    tmp = tmp.replace('SideJITServer', 'NextJITServer')
+    tmp = tmp.replace('Fabian (thdev)', '夏村洋平')
+    tmp = tmp.replace('Chris (LitRitt)', '夏村洋平')
     tmp = tmp.replace('LiveContainers', NEW_NAME)
     tmp = tmp.replace('LiveContainer', NEW_NAME)
     # AppNext 1.3.2: user-visible store name is AppNextStore.
