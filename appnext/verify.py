@@ -206,12 +206,17 @@ def main():
     en = plist('en.lproj/Localizable.strings')
     check('host ja keys >= en keys - 5', len(ja) >= len(en) - 5,
           f'ja={len(ja)} en={len(en)}')
-    # SideStore name is kept; LiveContainer/AltStore must not remain.
+    # AppNextStore name; old brand names must not remain in
+    # user-visible values (identifiers/URLs excluded).
+    def _brand_residue(v):
+        t = re.sub(r'https?://\S+', '', v)
+        t = t.replace('group.com.SideStore.SideStore', '')
+        t = t.replace('com.SideStore.SideStore', '')
+        t = t.replace('SideStore.conf', '')
+        return any(b in t for b in ('LiveContainer', 'AltStore',
+                                    'SideStore', 'Sidestore'))
     brand = [k for k, v in ja.items()
-             if isinstance(v, str) and ('LiveContainer' in
-                                         re.sub(r'https?://\S+', '', v)
-                                         or 'AltStore' in
-                                         re.sub(r'https?://\S+', '', v))]
+             if isinstance(v, str) and _brand_residue(v)]
     check('host ja brand residue zero', not brand, str(brand[:3]))
 
     for rel in ('Frameworks/SideStoreApp.framework/Info.plist',
@@ -222,9 +227,9 @@ def main():
         check(f'bundled {rel.split("/")[1]}', exists(rel))
 
     store = plist('Frameworks/SideStoreApp.framework/Info.plist')
-    check('store name kept SideStore',
-          store.get('CFBundleDisplayName') == 'SideStore'
-          and store.get('CFBundleName') == 'SideStore')
+    check('store name AppNextStore',
+          store.get('CFBundleDisplayName') == 'AppNextStore'
+          and store.get('CFBundleName') == 'AppNextStore')
     check('store bundle ID SideStore',
           store.get('CFBundleIdentifier') == 'com.SideStore.SideStore')
     check('store is SideStore Beta nightly',
@@ -255,10 +260,15 @@ def main():
           ja_store.count('" = "') >= 900,
           str(ja_store.count('" = "')))
     ja_values = re.findall(r'" = "((?:[^"\\]|\\.)*)";', ja_store)
-    check('store ja keeps SideStore name',
-          'SideStore' in ja_store
-          and sum('AltStore' in v for v in ja_values) <= 1,
-          str(sum('AltStore' in v for v in ja_values)))
+    check('store ja AppNextStore name, no SideStore residue',
+          'AppNextStore' in ja_store
+          and not any('SideStore' in v.replace('SideStore.conf', '')
+                      or 'AltStore' in v for v in ja_values),
+          str([v for v in ja_values if 'SideStore' in v][:3]))
+    check('store ja tab/login keys',
+          all(k in ja_store for k in
+              ('"News" = "ニュース"', '"Settings" = "設定"',
+               '"Welcome to SideStore." = "AppNextStoreへようこそ。"')))
     # Default color blue: #007AFF present, stock purple/teal gone.
     car = blob('Frameworks/SideStoreApp.framework/Assets.car')
     blue = struct.pack('<4d', 0 / 255, 122 / 255, 255 / 255, 1.0)
@@ -266,15 +276,40 @@ def main():
     teal = struct.pack('<4d', 1 / 255, 128 / 255, 132 / 255, 1.0)
     check('store default color blue', blue in car)
     check('store stock purple/teal gone',
-          purple not in car and teal not in car)
+          purple not in car and teal not in car
+          and struct.pack('<4d', 115/255, 4/255, 175/255, 1.0) not in car
+          and struct.pack('<4d', 99/255, 3/255, 150/255, 1.0) not in car)
+    # Nib-baked purple named-color fallbacks and English tab/login
+    # strings must be gone; Japanese replacements present.
+    nib_blob = b''
+    for name in z.namelist():
+        if name.startswith(app + 'Frameworks/SideStoreApp.framework/') \
+                and name.endswith('.nib'):
+            nib_blob += z.read(name)
+    check('store nib purple fallbacks gone',
+          b'0.643 0.0196 0.98' not in nib_blob
+          and b'0.451 0.0157 0.686' not in nib_blob
+          and b'0.388 0.0118 0.588' not in nib_blob)
+    check('store nib Japanese tabs/login',
+          'ニュース'.encode() in nib_blob
+          and 'マイアプリ'.encode() in nib_blob
+          and 'AppNextStoreへようこそ。'.encode() in nib_blob
+          and b'Welcome to SideStore.' not in nib_blob)
+    # Store icon is the AppNext icon (same bytes as host icon).
+    check('store icon is AppNext icon',
+          blob('Frameworks/SideStoreApp.framework/AppIcon60x60@2x.png')
+          == blob('AppIcon60x60@2x.png')
+          and blob('Frameworks/SideStoreApp.framework/'
+                   'AppIcon76x76@2x~ipad.png')
+          == blob('AppIcon76x76@2x~ipad.png'))
 
     widget = plist('PlugIns/LiveWidgetExtension.appex/Info.plist')
     check('widget ID/executable unchanged',
           widget.get('CFBundleIdentifier')
           == 'com.kdt.livecontainer.LiveWidget'
           and widget.get('CFBundleExecutable') == 'LiveWidgetExtension')
-    check('widget name SideStore',
-          widget.get('CFBundleDisplayName') == 'SideStore')
+    check('widget name AppNextStore',
+          widget.get('CFBundleDisplayName') == 'AppNextStore')
     if exists('Metadata.appintents/extract.actionsdata'):
         actions = blob('Metadata.appintents/extract.actionsdata')
         check('app-intent types moved to SideStoreSupport',
@@ -336,13 +371,13 @@ def main():
     check('hostsign Japanese UI trace',
           '署名・インストール'.encode('utf-8') in lcsui
           or '署名・インストール'.encode('utf-16-le') in lcsui)
-    check('hostsign SideStore login UI trace',
-          'SideStoreを開いてApple IDにログイン'.encode('utf-8') in lcsui
-          or 'SideStoreを開いてApple IDにログイン'.encode('utf-16-le')
+    check('hostsign AppNextStore login UI trace',
+          'AppNextStoreを開いてApple IDにログイン'.encode('utf-8') in lcsui
+          or 'AppNextStoreを開いてApple IDにログイン'.encode('utf-16-le')
           in lcsui)
-    check('hostsign SideStore cert sync trace',
-          'SideStoreの証明書を取り込みました'.encode('utf-8') in lcsui
-          or 'SideStoreの証明書を取り込みました'.encode('utf-16-le')
+    check('hostsign AppNextStore cert sync trace',
+          'AppNextStoreの証明書を取り込みました'.encode('utf-8') in lcsui
+          or 'AppNextStoreの証明書を取り込みました'.encode('utf-16-le')
           in lcsui)
     # Anisette key casing: the server returns X-MMe-Client-Info
     # (capital MMe); the wrong-case lookup X-Mme-Client-Info must
@@ -377,10 +412,10 @@ def main():
           '最も古い証明書を失効'.encode('utf-8') not in lcsui
           and '最も古い証明書を失効'.encode('utf-16-le') not in lcsui)
     # SideStore session handover log (adsid + Xcode token reuse).
-    check('SideStore session handover trace',
-          'SideStoreのログイン情報でセッションを引き継ぎました'
+    check('AppNextStore session handover trace',
+          'AppNextStoreのログイン情報でセッションを引き継ぎました'
           .encode('utf-8') in lcsui
-          or 'SideStoreのログイン情報でセッションを引き継ぎました'
+          or 'AppNextStoreのログイン情報でセッションを引き継ぎました'
           .encode('utf-16-le') in lcsui)
     check('cert-limit import guidance trace',
           '既存の証明書をインポートしてください'.encode('utf-8') in lcsui
