@@ -49,10 +49,27 @@ def rebrand(text):
         return f'\x00URL{len(urls) - 1}\x00'
 
     tmp = URL_RE.sub(stash, text)
+    # Protect functional identifiers that merely contain the old
+    # brand names (bundle/group IDs, framework names, file names).
+    protected = []
+    for pat in (r'group\.com\.SideStore\.SideStore',
+                r'com\.SideStore\.SideStore',
+                r'SideStoreApp', r'SideStoreSupport',
+                r'SideStore\.conf', r'sidestore\.io'):
+        def _stash(m):
+            protected.append(m.group(0))
+            return f'\x00ID{len(protected) - 1}\x00'
+        tmp = re.sub(pat, _stash, tmp)
     tmp = tmp.replace('LiveContainers', NEW_NAME)
     tmp = tmp.replace('LiveContainer', NEW_NAME)
-    # The builtin store keeps its SideStore name.
-    tmp = tmp.replace('AltStore', 'SideStore')
+    # AppNext 1.3.2: user-visible store name is AppNextStore.
+    tmp = tmp.replace('AltStore', 'AppNextStore')
+    tmp = tmp.replace('SideStore', 'AppNextStore')
+    tmp = tmp.replace('Sidestore', 'AppNextStore')
+    tmp = tmp.replace('SideTeam', 'AppNextStore Team')
+    tmp = tmp.replace('Side Team', 'AppNextStore Team')
+    for i, p in enumerate(protected):
+        tmp = tmp.replace(f'\x00ID{i}\x00', p)
     for i, u in enumerate(urls):
         tmp = tmp.replace(f'\x00URL{i}\x00', u)
     return tmp
@@ -262,9 +279,9 @@ def step_host(app, version, assets):
     schemes = []
     for t in info.get('CFBundleURLTypes', []):
         schemes += t.get('CFBundleURLSchemes', [])
-    for scheme, name in (('sidestore', 'SideStore General'),
+    for scheme, name in (('sidestore', 'AppNextStore General'),
                          ('sidestore-com.kdt.livecontainer',
-                          'SideStore AppNext'),
+                          'AppNextStore AppNext'),
                          ('altstore', 'AppNext General'),
                          ('altstore-classic', 'AppNext Classic')):
         if scheme not in schemes:
@@ -330,6 +347,113 @@ def rebrand_oldstyle_strings(path):
     return count[0]
 
 
+# Exact user-visible strings baked into SideStore storyboard/nib
+# files (tab titles, login sheet, settings rows). Outlet/segue/class
+# names are never in this table, so exact-match replacement is safe.
+NIB_JA = {
+    'News': 'ニュース',
+    'Sources': 'ソース',
+    'Browse': 'ブラウズ',
+    'My Apps': 'マイアプリ',
+    'Settings': '設定',
+    'All News': 'すべてのニュース',
+    'All Apps': 'すべてのアプリ',
+    'Add Source': 'ソースを追加',
+    'Source Name': 'ソース名',
+    'Subtitle': 'サブタイトル',
+    'Version Notes': 'バージョン情報',
+    'Permissions': '権限',
+    "What's New": '新着情報',
+    'FREE': '無料',
+    'Beta Badge': 'ベータ',
+    'App Name': 'アプリ名',
+    'Developer': '開発者',
+    'Welcome to SideStore.': 'AppNextStoreへようこそ。',
+    'Sign in with your Apple ID to get started.':
+        'はじめるにはApple IDでサインインしてください。',
+    'APPLE ID': 'APPLE ID',
+    'PASSWORD': 'パスワード',
+    'Sign in': 'サインイン',
+    'Why do we need this?': 'なぜ必要ですか？',
+    "Your Apple ID is used to configure apps so they can be installed on this device. Your credentials will be stored securely in this device's Keychain and sent only to Apple for authentication.":
+        'Apple IDは、この端末にアプリをインストールできるよう設定するために使われます。認証情報はこの端末のキーチェーンに安全に保存され、認証のためにAppleにのみ送信されます。',
+    'How it works': '仕組み',
+    'Launch SideStore': 'AppNextStoreを起動',
+    'Leave SideStore running in the background on your idevice.':
+        'AppNextStoreをバックグラウンドで起動したままにしてください。',
+    'Connect to Wi-Fi and VPN': 'Wi-FiとVPNに接続',
+    'Enable LocalDevVPN and use Sidestore on the go.':
+        'LocalDevVPNを有効にすれば、外出先でもAppNextStoreを使えます。',
+    'Download Apps': 'アプリをダウンロード',
+    'Browse and download apps directly from SideStore.':
+        'AppNextStoreから直接アプリを探してダウンロードできます。',
+    'Apps Refresh Automatically': 'アプリは自動でリフレッシュ',
+    'Apps are refreshed in the background while you are on SideStore VPN!':
+        'VPN接続中は、アプリがバックグラウンドでリフレッシュされます！',
+    'Got it': 'わかりました',
+    'Resign Now': '今すぐ再署名',
+    'Resign Later': 'あとで再署名',
+    'Resign SideStore': 'AppNextStoreを再署名',
+    'Select a Team': 'チームを選択',
+    'Close': '閉じる',
+    'Back': '戻る',
+    'Installed': 'インストール済み',
+    'Refresh All': 'すべてリフレッシュ',
+    'App IDs': 'App ID',
+    'Support us': '応援する',
+    'Support the team': 'チームを応援',
+    'SideStore Team': 'AppNextStore Team',
+    'Side Team': 'AppNextStore Team',
+    'SideTeam': 'AppNextStore Team',
+    'Become a patron!': '支援者になる！',
+    'Follow us on Twitter!': 'Twitterでフォロー！',
+    'Follow us on Instagram!': 'Instagramでフォロー！',
+    'Follow SideStore for updates': 'アップデート情報をフォロー',
+    'Change App Icon': 'アプリアイコンを変更',
+    'Background Refresh': 'バックグラウンドリフレッシュ',
+    'Disable Idle Timeout': 'アイドルタイムアウトを無効化',
+    'Allow Siri To Refresh Apps…': 'Siriによるアプリのリフレッシュを許可…',
+    'Disable App Limit': 'アプリ上限を無効化',
+    'Health Check': 'ヘルスチェック',
+    'View Error Log': 'エラーログを表示',
+    'Error Log': 'エラーログ',
+    'Refresh Attempts': 'リフレッシュ試行履歴',
+    'View Refresh Attempts': 'リフレッシュ試行履歴を表示',
+    'Storage Explorer': 'ストレージエクスプローラ',
+    'Clear Data Cache…': 'データキャッシュを消去…',
+    'Asset Designer': 'アセットデザイナー',
+    'Licenses': 'ライセンス',
+    'Software Licenses': 'ソフトウェアライセンス',
+    'Enable Beta Updates': 'ベータアップデートを有効化',
+    'Beta Updates Track': 'ベータアップデートのトラック',
+    'stable': '安定版',
+    'Send Feedback': 'フィードバックを送信',
+    'Pairing File Management': 'ペアリングファイル管理',
+    'Anisette Servers': 'Anisetteサーバー',
+    'Connection Config': '接続設定',
+    'Network Discovery (mDNS)': 'ネットワーク検出（mDNS）',
+    'Developer Portal Services': '開発者ポータルサービス',
+    'Profiles Management': 'プロファイル管理',
+    'Certificate Management': '証明書管理',
+    'Backup & Restore': 'バックアップと復元',
+    'User Customizations': 'ユーザーカスタマイズ',
+    'Prompt AppExtns Customization': 'アプリ拡張のカスタマイズを確認',
+    'Developer Options': '開発者オプション',
+    'Experimental Features': '実験的機能',
+    'Sign in with Apple ID': 'Apple IDでサインイン',
+    'Name': '名前',
+    'Email': 'メール',
+    'Type': '種類',
+    'Developers': '開発者',
+    'ACCOUNT': 'アカウント',
+    'SIGN OUT': 'サインアウト',
+    # Named-color fallback values baked into nibs (purple -> blue).
+    '0.643 0.0196 0.98': '0 0.478 1',
+    '0.451 0.0157 0.686': '0 0.251 0.867',
+    '0.388 0.0118 0.588': '0 0.188 0.706',
+}
+
+
 def _nib_transform(payload):
     if not payload or payload[0] == 0x07:
         return None
@@ -339,9 +463,12 @@ def _nib_transform(payload):
         return None
     if not all(ch.isprintable() or ch in '\n\t' for ch in s):
         return None
+    if s in NIB_JA:
+        return NIB_JA[s].encode('utf-8')
     if '_TtC' in s or '://' in s:
         return None
-    if any(b in s for b in ('AltStore', 'SideStore', 'LiveContainer')):
+    if any(b in s for b in ('AltStore', 'SideStore', 'Sidestore',
+                            'LiveContainer', 'SideTeam', 'Side Team')):
         return rebrand(s).encode('utf-8')
     return None
 
@@ -363,6 +490,8 @@ def patch_assets_car_blue(path):
         ((111, 180, 159), (64, 156, 255), 1),   # GradientTop light
         ((1, 128, 132), (0, 122, 255), 2),      # Gradient teal
         ((2, 82, 103), (0, 64, 221), 1),        # GradientBottom dark
+        ((115, 4, 175), (0, 64, 221), 2),       # SettingsBackground
+        ((99, 3, 150), (0, 48, 180), 2),        # SettingsHighlighted
     ]
     for old, new, expected in replacements:
         old_q, new_q = _color_quad(*old), _color_quad(*new)
@@ -371,7 +500,10 @@ def patch_assets_car_blue(path):
             fail(f'Assets.car color {old}: found {found}, '
                  f'expected {expected} (upstream assets drifted)')
         data = data.replace(old_q, new_q)
-    if _color_quad(164, 5, 250) in data or _color_quad(0, 122, 255) not in data:
+    for purple in ((164, 5, 250), (115, 4, 175), (99, 3, 150)):
+        if _color_quad(*purple) in data:
+            fail(f'Assets.car purple {purple} remains after blue patch')
+    if _color_quad(0, 122, 255) not in data:
         fail('Assets.car blue patch did not take')
     open(path, 'wb').write(data)
     log('  store Assets.car: default color purple/teal -> blue #007AFF')
@@ -391,8 +523,8 @@ def step_store(app, sidestore_app, assets, dylibify, ldid, lcappinfo):
     if lcappinfo and os.path.exists(lcappinfo):
         shutil.copyfile(lcappinfo, os.path.join(ssfw, 'LCAppInfo.plist'))
 
-    # Japanese localization assets for SideStore (Beta). The name
-    # SideStore is kept as-is in every value.
+    # Japanese localization assets for the builtin store.
+    # Values are rebranded to AppNextStore on install.
     ja_dst = os.path.join(ssfw, 'ja.lproj', 'Localizable.strings')
     os.makedirs(os.path.dirname(ja_dst), exist_ok=True)
     shutil.copyfile(os.path.join(assets, 'ja',
@@ -405,14 +537,25 @@ def step_store(app, sidestore_app, assets, dylibify, ldid, lcappinfo):
 
     p = os.path.join(ssfw, 'Info.plist')
     info = load_plist(p)
-    # Name and icon stay SideStore (user direction); only the
-    # local-network purpose string is localized.
-    info['CFBundleName'] = 'SideStore'
-    info['CFBundleDisplayName'] = 'SideStore'
+    # AppNext 1.3.2: display name and icon are AppNextStore/AppNext
+    # (bundle ID and executable name stay SideStore).
+    info['CFBundleName'] = 'AppNextStore'
+    info['CFBundleDisplayName'] = 'AppNextStore'
     info['NSLocalNetworkUsageDescription'] = (
-        'SideStoreは、アプリのインストールとリフレッシュのために'
+        'AppNextStoreは、アプリのインストールとリフレッシュのために'
         'ローカルネットワークを使用します。')
+    for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
+        icons = info.get(key)
+        if not icons:
+            continue
+        prim = icons.get('CFBundlePrimaryIcon', {})
+        prim.pop('CFBundleIconName', None)
+        prim.pop('NSAppIconComplementingColorNames', None)
+        prim['CFBundleIconFiles'] = ['AppIcon60x60', 'AppIcon76x76']
     save_plist(info, p)
+    for fn, px in (('AppIcon60x60@2x.png', 120),
+                   ('AppIcon76x76@2x~ipad.png', 152)):
+        shutil.copyfile(icon_src(assets, px), os.path.join(ssfw, fn))
     changed = 0
     for fp in glob.glob(os.path.join(ssfw, '**', '*.nib'), recursive=True):
         raw = open(fp, 'rb').read()
@@ -424,7 +567,7 @@ def step_store(app, sidestore_app, assets, dylibify, ldid, lcappinfo):
         if out != raw:
             open(fp, 'wb').write(out)
             changed += 1
-    log(f'  store: SideStore name/icon kept, blue default, '
+    log(f'  store: AppNextStore name, AppNext icon, blue default, '
         f'nib brand texts in {changed} files')
     regenerate_cr_generic(ssfw, 'store framework')
 
@@ -439,8 +582,8 @@ def step_widget_and_intents(app, sidestore_app, ldid, adhoc_ent):
         shutil.copytree(src, dst, symlinks=True)
         p = os.path.join(dst, 'Info.plist')
         info = load_plist(p)
-        info['CFBundleDisplayName'] = 'SideStore'
-        info['CFBundleName'] = 'SideStore'
+        info['CFBundleDisplayName'] = 'AppNextStore'
+        info['CFBundleName'] = 'AppNextStore'
         info['CFBundleIdentifier'] = 'com.kdt.livecontainer.LiveWidget'
         old_exe = info.get('CFBundleExecutable', 'AltWidgetExtension')
         info['CFBundleExecutable'] = 'LiveWidgetExtension'
