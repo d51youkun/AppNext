@@ -17,7 +17,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
+enum AppNextStoreMode {
+    case jit       // 「JIT有効化」メニュー: JITだけ
+    case signing   // 「署名・インストール」メニュー: 従来の全項目
+}
+
 struct AppNextSignView: View {
+    var mode: AppNextStoreMode = .signing
     @StateObject private var engine = AppNextSignEngine.shared
     @State private var showIPAImporter = false
     @State private var showCertImporter = false
@@ -31,21 +37,28 @@ struct AppNextSignView: View {
     private var scrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                progressBlock
-                AppNextJITSection()
-                sideStoreSection
-                certImportSection
-                pairingSection
-                installSection
-                refreshSection
-                notificationSection
-                logSection
+                if mode == .jit {
+                    // JIT有効化メニューはJITだけ。ログイン・署名・
+                    // インストール等は「署名・インストール」側。
+                    AppNextJITSection()
+                } else {
+                    progressBlock
+                    sideStoreSection
+                    certImportSection
+                    pairingSection
+                    installSection
+                    refreshSection
+                    notificationSection
+                    logSection
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("AppNextストア（署名・インストール）")
+        .navigationTitle(mode == .jit
+                         ? "JIT有効化"
+                         : "署名・インストール")
         .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
     }
 
