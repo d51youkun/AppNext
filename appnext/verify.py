@@ -324,7 +324,7 @@ def main():
     for needle in (b'group.com.SideStore.SideStore',
                    b'PairingFile_RemoteRP.plist',
                    b'PairingFile_Lockdown.plist',
-                   b'raw.githubusercontent.com/d51youkun/AppNext',
+                   b'appnext-mods-source.by-youhei.workers.dev',
                    b'signingCertificate',
                    b'signingCertificatePassword',
                    b'LCCertificateData',
@@ -335,6 +335,16 @@ def main():
           '証明書'.encode('utf-8') in support or
           '証明書'.encode('utf-16-le') in support)
     check('no store color hook', b'hook_colorNamed' not in support)
+    check('NextJITServer display trace',
+          'NextJITServer'.encode() in support
+          and 'NextJITServer' in ja_store
+          and not any('SideJITServer' in v for v in ja_values))
+    check('credits name trace',
+          '夏村洋平'.encode('utf-8') in support
+          or '夏村洋平'.encode('utf-16-le') in support)
+    check('settings blue lightened',
+          struct.pack('<4d', 120/255, 180/255, 1.0, 1.0) in car
+          and struct.pack('<4d', 0.0, 64/255, 221/255, 1.0) not in car)
     for banned in (b'prefersRemoteAltServer', b'devicePairingFile',
                    b'AppNextSourceRedirectProtocol',
                    b'AltStoreSigningCertificate.p12'):
