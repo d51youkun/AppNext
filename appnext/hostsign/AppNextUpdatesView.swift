@@ -1,0 +1,113 @@
+import SwiftUI
+
+// AppNext: アップデートタブ。登録済みソース（＋AppNext既定ソース）の
+// 最新版とインストール済みアプリを照合し、更新があるものだけを
+// AppNextStore風UIで一覧表示する。引っ張って更新で再取得。
+struct AppNextUpdatesView: View {
+    @StateObject private var viewModel = AltStoreSourcesViewModel()
+    @EnvironmentObject var sharedModel: SharedModel
+
+    private struct UpdateItem: Identifiable {
+        let id: String
+        let app: AltStoreSourceApp
+        let sourceName: String
+        let installedVersion: String
+    }
+
+    private var updates: [UpdateItem] {
+        let installed = Dictionary(
+            DataManager.shared.model.apps.map { ($0.bundleIdentifier, $0.version) },
+            uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var result: [UpdateItem] = []
+        for item in viewModel.sources {
+            guard let source = item.source else { continue }
+            for app in source.apps {
+                guard let latest = app.latestVersion,
+                      let current = installed[app.bundleIdentifier],
+                      !seen.contains(app.bundleIdentifier),
+                      Self.isNewer(latest.version, than: current) else { continue }
+                seen.insert(app.bundleIdentifier)
+                result.append(UpdateItem(id: app.bundleIdentifier, app: app,
+                                         sourceName: source.name,
+                                         installedVersion: current))
+            }
+        }
+        return result
+    }
+
+    private static func isNewer(_ a: String, than b: String) -> Bool {
+        a.compare(b, options: .numeric) == .orderedDescending
+    }
+
+    var body: some View {
+        NavigationView {
+            Group {
+                if updates.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 48))
+                            .foregroundColor(.blue)
+                        Text(viewModel.isRefreshingAll
+                             ? "アップデートを確認中…"
+                             : "アップデートはありません")
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(updates) { item in
+                        HStack(spacing: 12) {
+                            AsyncImage(url: item.app.iconURL) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(Color.blue.opacity(0.15))
+                            }
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.app.name).font(.headline)
+                                Text("\(item.installedVersion) → \(item.app.latestVersion?.version ?? "")")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Text(item.sourceName)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("更新") { install(item.app) }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.blue)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle("アップデート")
+            .refreshable { await refresh() }
+            .task { await refresh() }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .tint(.blue)
+    }
+
+    @MainActor
+    private func refresh() async {
+        viewModel.loadSourcesIfNeeded()
+        let defaultURL = URL(string: "https://appnext-mods-source.by-youhei.workers.dev/apps.json")!
+        if !viewModel.sources.contains(where: { $0.url == defaultURL }) {
+            _ = await viewModel.addSource(from: defaultURL.absoluteString)
+        }
+        await viewModel.refreshAllSources()
+    }
+
+    @MainActor
+    private func install(_ app: AltStoreSourceApp) {
+        guard let downloadURL = app.latestVersion?.downloadURL else { return }
+        withAnimation { sharedModel.selectedTab = .apps }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NotificationCenter.default.post(
+                name: NSNotification.InstallAppNotification,
+                object: ["url": downloadURL])
+        }
+    }
+}
