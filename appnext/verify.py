@@ -424,6 +424,21 @@ def main():
     check('appnext2 recognition trace',
           b'com.kdt.livecontainer2' in swiftui
           and 'AppNextStoreで更新'.encode() in swiftui)
+    # AppNext2/3 containers are created with appnext2/appnext3 URL
+    # schemes (derived from the name); recognition must probe
+    # those, keep livecontainer2/3 as legacy aliases, and declare
+    # the schemes in LSApplicationQueriesSchemes or canOpenURL
+    # always answers NO.
+    check('appnext2/3 scheme recognition trace',
+          b'appnext2' in swiftui and b'appnext3' in swiftui
+          and b'livecontainer2' in swiftui
+          and b'livecontainer3' in swiftui)
+    host_info = info if isinstance(info, dict) else {}
+    queries = host_info.get('LSApplicationQueriesSchemes') or []
+    check('appnext2/3 query schemes declared',
+          'appnext2' in queries and 'appnext3' in queries
+          and 'livecontainer2' in queries
+          and 'livecontainer3' in queries)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
