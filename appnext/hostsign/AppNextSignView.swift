@@ -92,7 +92,7 @@ struct AppNextSignView: View {
             AppNextShareSheet(url: item.url)
         }
         .alert("証明書がありません", isPresented: $engine.showCertImportPrompt) {
-            Button("AppNextStoreを開く") { LCUtils.openAppNextStore() }
+            Button("AppNextStoreを開く") { LCUtils.openSideStore() }
             Button("証明書をインポート") { showCertImporter = true }
             Button("閉じる", role: .cancel) {}
         } message: {
