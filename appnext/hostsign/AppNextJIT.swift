@@ -1,0 +1,505 @@
+//
+//  AppNextJIT.swift
+//  Built-in StikJIT (one-tap JIT) host side.
+//
+//  The helper is the existing LiveProcess app extension with
+//  StikJIT.xcframework weak-linked into it (see
+//  appnext/jithelper/AppNextJITHelper.swift); no new appex and no
+//  new App ID. This file is copied into LiveContainerSwiftUI by
+//  transform.py's hostsign step like the other hostsign sources.
+//
+//  Two transports, chosen at launch time, because LiveProcess has
+//  two entry paths (see appnext/jit/README.md for the full design):
+//
+//  1. Classic: NSExtension beginRequest with the request in
+//     inputItems userInfo; the helper reports progress/result back
+//     over an anonymous NSXPCListener endpoint passed in userInfo
+//     (same pattern as the builtin store's RefreshServer).
+//  2. LivePlugIn envelope: if this host process already runs the
+//     LivePlugIn bootstrap server (a guest extension was launched
+//     from it), LiveProcess's NSExtensionMain diverts every new
+//     instance into LivePlugInMain and classic userInfo would never
+//     be delivered. In that case the request rides the existing
+//     LivePlugIn launch-configuration XPC instead, and events come
+//     back as LCLivePlugInCommandJITEvent messages.
+//
+//  We never start the LivePlugIn server ourselves: once registered
+//  in the host UI process it would divert later classic LiveProcess
+//  launches (multitask guests, builtin-store refresh) into the
+//  guest-extension path and hang them.
+//
+//  Target process: the host itself (getpid). Guest apps running
+//  in-process inherit the debugger attachment; a guest already
+//  running in a multitask LiveProcess is a different PID and is
+//  not covered by this button.
+//
+
+import Foundation
+import SwiftUI
+#if canImport(Darwin)
+import Darwin
+#endif
+
+@_silgen_name("csops")
+private func appNextCSOps(_ pid: pid_t, _ ops: UInt32,
+                          _ addr: UnsafeMutableRawPointer?,
+                          _ size: Int) -> Int32
+
+enum AppNextJITCommand: String {
+    case prepare
+    case enable
+    case reset
+}
+
+@MainActor
+final class AppNextJITCoordinator: NSObject, ObservableObject {
+    static let shared = AppNextJITCoordinator()
+
+    @Published var running = false
+    @Published var stageText = ""
+    @Published var fraction: Double?
+    @Published var logLines: [String] = []
+    @Published var resultText = ""
+    @Published var forceScript = false
+    @Published var preflightText = ""
+
+    private var ext: NSExtension?
+    private var listener: NSXPCListener?
+    private var launch: LCLivePlugIn?
+    private var finished = true
+    private var firstEventWatchdog: DispatchWorkItem?
+    private var overallWatchdog: DispatchWorkItem?
+
+    // MARK: - Preflight
+
+    /// get-task-allow belongs to the target process (the host), so
+    /// it is checked here, never in the helper. SecTask SPI is
+    /// declared in FoundationPrivate.h (bridging header).
+    static var hasGetTaskAllow: Bool {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        // Intentionally not CFReleased: void* SPI return, one small
+        // leak per preflight refresh is preferable to a bad cast.
+        guard let value = SecTaskCopyValueForEntitlement(
+            task, "get-task-allow" as CFString, nil) else { return false }
+        return (value as? NSNumber)?.boolValue == true
+    }
+
+    /// CS_DEBUGGED: a debugger (StikJIT script / StikDebug) is
+    /// attached to this process right now.
+    static var isDebugged: Bool {
+        var flags: UInt32 = 0
+        let rc = appNextCSOps(getpid(), 0 /* CS_OPS_STATUS */,
+                              &flags, MemoryLayout<UInt32>.size)
+        return rc == 0 && (flags & 0x1000_0000) != 0
+    }
+
+    /// Heuristic only, shown as a hint and never used as a gate:
+    /// LocalDevVPN's tunnel usually gives this device a 10.7.0.x
+    /// address. Absence does not prove the VPN is off.
+    static var vpnHintPresent: Bool {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
+            return false
+        }
+        defer { freeifaddrs(ifaddr) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            guard let addr = current.pointee.ifa_addr,
+                  addr.pointee.sa_family == sa_family_t(AF_INET)
+            else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                           &host, socklen_t(host.count),
+                           nil, 0, NI_NUMERICHOST) == 0,
+               String(cString: host).hasPrefix("10.7.0.") {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// RemotePairing-format pairing data (must contain private_key;
+    /// a Lockdown-only file cannot drive StikJIT). Searches the same
+    /// folders the signing engine uses. Returns data + file name;
+    /// the data is a secret and is never logged.
+    static func remotePairingData() -> (data: Data, name: String)? {
+        let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        var candidates: [(Data, String, Date)] = []
+        func consider(_ file: URL) {
+            guard let data = try? Data(contentsOf: file),
+                  let plist = try? PropertyListSerialization
+                      .propertyList(from: data, options: [], format: nil)
+                      as? [String: Any],
+                  plist["private_key"] != nil else { return }
+            let date = (try? file.resourceValues(
+                forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            candidates.append((data, file.lastPathComponent, date))
+        }
+        let pairingDir = documents.appendingPathComponent(
+            "ペアリングファイル", isDirectory: true)
+        if let files = try? FileManager.default.contentsOfDirectory(
+            at: pairingDir, includingPropertiesForKeys: nil) {
+            for file in files
+            where file.pathExtension.lowercased() == "plist" {
+                consider(file)
+            }
+        }
+        consider(documents.appendingPathComponent(
+            "SideStore/Documents/PairingFile_RemoteRP.plist"))
+        guard let best = candidates.max(by: { $0.2 < $1.2 }) else {
+            return nil
+        }
+        return (best.0, best.1)
+    }
+
+    func refreshPreflight() {
+        var lines: [String] = []
+        if #available(iOS 17.4, *) {
+            lines.append("iOS: 17.4以降（対応）")
+        } else {
+            lines.append("iOS: 17.4未満のため内蔵JITは使えません")
+        }
+        lines.append(Self.hasGetTaskAllow
+            ? "get-task-allow: あります"
+            : "get-task-allow: ありません（この署名ではJITを付けられません。"
+              + "get-task-allowを保持する署名方法で入れ直してください）")
+        if let pairing = Self.remotePairingData() {
+            lines.append("ペアリングファイル: あります（\(pairing.name)）")
+        } else {
+            lines.append("ペアリングファイル: RemotePairing形式がありません。"
+                         + "上の「ペアリングファイル」から配置してください")
+        }
+        lines.append(Self.isDebugged
+            ? "JIT: デバッガ接続中（有効な可能性が高い状態）"
+            : "JIT: 未接続")
+        lines.append(Self.vpnHintPresent
+            ? "LocalDevVPN: トンネルらしきアドレスを検出（参考表示）"
+            : "LocalDevVPN: 検出できませんでした（参考表示）。"
+              + "接続できない場合はLocalDevVPNをオンにしてください")
+        preflightText = lines.joined(separator: "\n")
+    }
+
+    // MARK: - Launch
+
+    func run(_ command: AppNextJITCommand) {
+        guard !running else { return }
+        refreshPreflight()
+        guard #available(iOS 17.4, *) else {
+            resultText = "内蔵JITには iOS 17.4 以降が必要です"
+            return
+        }
+        if command == .enable, !Self.hasGetTaskAllow {
+            resultText = "get-task-allow がないためJITを有効化できません。"
+                + "get-task-allowを保持する署名方法で入れ直してください"
+            return
+        }
+        var request: [String: Any] = [
+            "command": command.rawValue,
+            "targetPID": NSNumber(value: getpid()),
+            "forceScript": NSNumber(value: forceScript),
+        ]
+        if command != .reset {
+            guard let pairing = Self.remotePairingData() else {
+                resultText = "RemotePairing形式のペアリングファイルが"
+                    + "ありません。先に配置してください"
+                return
+            }
+            request["pairingData"] = pairing.data
+        }
+        Task { await launch(command: command, request: request) }
+    }
+
+    private func launch(command: AppNextJITCommand,
+                        request: [String: Any]) async {
+        running = true
+        finished = false
+        resultText = ""
+        logLines = []
+        fraction = nil
+        stageText = "ヘルパー（LiveProcess）を起動しています…"
+
+        guard let plugIns = Bundle.main.builtInPlugInsURL,
+              let bundle = Bundle(url: plugIns.appendingPathComponent(
+                  "LiveProcess.appex")),
+              let bundleID = bundle.bundleIdentifier,
+              let ext = try? NSExtension(identifier: bundleID) else {
+            finish(ok: false,
+                   message: "LiveProcess拡張が見つかりません。"
+                       + "拡張を保持して入れ直してください")
+            return
+        }
+        self.ext = ext
+        ext.setRequestInterruptionBlock { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.finished else { return }
+                self.finish(ok: false,
+                            message: "ヘルパーが終了しました。"
+                                + "LocalDevVPNの接続とペアリングファイルを"
+                                + "確認して、もう一度試してください")
+            }
+        }
+
+        let item = NSExtensionItem()
+        if LCLivePlugIn.livePlugInServerIsRunning() {
+            // Envelope transport: this process already runs the
+            // LivePlugIn server, so the helper will be diverted to
+            // LivePlugInMain and read its request from there.
+            let launch = LCLivePlugIn(
+                uuid: UUID(),
+                configuration: ["appnextJIT": request])
+            launch.jitEventHandler = { [weak self] event in
+                guard let json = event["json"] as? String else { return }
+                Task { @MainActor in self?.handleEvent(json: json) }
+            }
+            self.launch = launch
+            item.userInfo = ["appnextJIT":
+                ["command": command.rawValue] as NSDictionary]
+            let uuid = await ext.beginRequest(withInputItems: [item])
+            launch.pid = ext.pid(forRequestIdentifier: uuid)
+            LCLivePlugIn.resolvePendingRequests()
+        } else {
+            // Classic transport.
+            let listener = NSXPCListener.anonymous()
+            listener.delegate = self
+            listener.resume()
+            self.listener = listener
+            var userInfo = request
+            userInfo["appnextJITEndpoint"] = listener.endpoint
+            item.userInfo = ["appnextJIT": userInfo as NSDictionary]
+            _ = await ext.beginRequest(withInputItems: [item])
+        }
+        armWatchdogs(command: command)
+    }
+
+    private func armWatchdogs(command: AppNextJITCommand) {
+        // No first event usually means the helper was diverted into
+        // the guest-extension path by a race (server started between
+        // our check and beginRequest) or crashed on load. Kill it
+        // and let the user retry instead of hanging forever.
+        let first = DispatchWorkItem { [weak self] in
+            guard let self, !self.finished else { return }
+            self.ext?._kill(9)
+            self.finish(ok: false,
+                        message: "ヘルパーから応答がありません。"
+                            + "もう一度試してください"
+                            + "（繰り返す場合はAppNextを再起動）")
+        }
+        firstEventWatchdog = first
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: first)
+        // prepare/reset are bounded work (DDI download included).
+        // enable may legitimately block while the universal script
+        // waits for the guest's brk protocol, so it has no overall
+        // timeout; the user cancels explicitly.
+        if command != .enable {
+            let overall = DispatchWorkItem { [weak self] in
+                guard let self, !self.finished else { return }
+                self.ext?._kill(9)
+                self.finish(ok: false,
+                            message: "時間切れです。LocalDevVPNと"
+                                + "ネットワークを確認してください")
+            }
+            overallWatchdog = overall
+            DispatchQueue.main.asyncAfter(deadline: .now() + 600,
+                                          execute: overall)
+        }
+    }
+
+    func cancel() {
+        guard running else { return }
+        ext?._kill(9)
+        finish(ok: false, message: "中止しました")
+    }
+
+    // MARK: - Events
+
+    func handleEvent(json: String) {
+        firstEventWatchdog?.cancel()
+        firstEventWatchdog = nil
+        guard let data = json.data(using: .utf8),
+              let event = (try? JSONSerialization.jsonObject(with: data))
+                  as? [String: Any] else { return }
+        switch event["type"] as? String {
+        case "stage":
+            fraction = (event["fraction"] as? NSNumber)?.doubleValue
+            stageText = Self.stageLabel(event["stage"] as? String ?? "",
+                                        status: event["status"] as? String)
+        case "log":
+            if let message = event["message"] as? String {
+                logLines.append(message)
+                if logLines.count > 60 {
+                    logLines.removeFirst(logLines.count - 60)
+                }
+            }
+        case "result":
+            let ok = (event["ok"] as? NSNumber)?.boolValue == true
+            if ok {
+                let readiness = event["readiness"] as? String
+                finish(ok: true, message: readiness == "ready"
+                    ? "準備完了：DDIはマウント済みで、JITを有効化できます"
+                    : "完了しました。このままアプリを起動してください")
+            } else {
+                var message = (event["reason"] as? String)
+                    ?? (event["error"] as? String)
+                    ?? "失敗しました"
+                if (event["readiness"] as? String) == "unreachable" {
+                    message += "\nLocalDevVPNがオンか、Wi-Fiに接続して"
+                        + "いるか確認してください。Wi-Fiがない場合は"
+                        + "モバイルデータ通信をオンにしてLocalDevVPNを"
+                        + "接続し、機内モードをオンにしてから戻って"
+                        + "ください"
+                }
+                finish(ok: false, message: message)
+            }
+        default:
+            break
+        }
+    }
+
+    private static func stageLabel(_ stage: String,
+                                   status: String?) -> String {
+        switch stage {
+        case "checkingReachability":
+            return "デバイスへの到達性を確認しています…"
+        case "checkingDDI":
+            return "Developer Disk Imageを確認しています…"
+        case "downloadingDDI":
+            return status.map { "DDIをダウンロード中: \($0)" }
+                ?? "DDIをダウンロードしています…"
+        case "mountingDDI":
+            return "DDIをマウントしています…"
+        case "verifyingDDI":
+            return "DDIのマウントを検証しています…"
+        case "ready":
+            return "準備完了"
+        default:
+            return "処理しています…"
+        }
+    }
+
+    private func finish(ok: Bool, message: String) {
+        finished = true
+        running = false
+        stageText = ""
+        fraction = nil
+        resultText = (ok ? "✅ " : "⚠️ ") + message
+        firstEventWatchdog?.cancel()
+        overallWatchdog?.cancel()
+        firstEventWatchdog = nil
+        overallWatchdog = nil
+        listener?.invalidate()
+        listener = nil
+        launch = nil
+        refreshPreflight()
+    }
+}
+
+// Classic-transport event sink. The protocol is declared in
+// LivePlugInServer.h so the Objective-C helper can call it.
+extension AppNextJITCoordinator: NSXPCListenerDelegate,
+                                 AppNextJITHelperEvents {
+    nonisolated func listener(
+        _ listener: NSXPCListener,
+        shouldAcceptNewConnection newConnection: NSXPCConnection
+    ) -> Bool {
+        newConnection.exportedInterface = NSXPCInterface(
+            with: AppNextJITHelperEvents.self)
+        newConnection.exportedObject = self
+        newConnection.resume()
+        return true
+    }
+
+    nonisolated func jitEvent(_ json: String) {
+        Task { @MainActor in self.handleEvent(json: json) }
+    }
+}
+
+// MARK: - View (inserted into AppNextSignView)
+
+struct AppNextJITSection: View {
+    @StateObject private var jit = AppNextJITCoordinator.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("内蔵JIT（StikJIT）")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                if !jit.preflightText.isEmpty {
+                    Text(jit.preflightText)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    jit.run(.enable)
+                } label: {
+                    Text("JITを有効化（1タップ）")
+                        .font(.headline)
+                }
+                .disabled(jit.running)
+                HStack(spacing: 16) {
+                    Button("準備状態を確認") { jit.run(.prepare) }
+                        .disabled(jit.running)
+                    Button("DDIキャッシュをリセット") { jit.run(.reset) }
+                        .disabled(jit.running)
+                    if jit.running {
+                        Button("中止", role: .destructive) { jit.cancel() }
+                    }
+                }
+                .font(.footnote)
+                Toggle(isOn: $jit.forceScript) {
+                    Text("TXM検出を省略してスクリプトを強制実行")
+                        .font(.footnote)
+                }
+                .disabled(jit.running)
+                if jit.running {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(jit.stageText.isEmpty
+                             ? "処理しています…" : jit.stageText)
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let fraction = jit.fraction {
+                        ProgressView(value: min(max(fraction, 0), 1))
+                            .progressViewStyle(.linear)
+                    }
+                    Text("有効化が終わるまでこの画面のまま待ってください。"
+                         + "アプリ側のJIT割り当てが始まると完了します")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !jit.resultText.isEmpty {
+                    Text(jit.resultText)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(Array(jit.logLines.suffix(20).enumerated()),
+                        id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(.footnote, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground))
+            .cornerRadius(10)
+            Text("LocalDevVPNをオンにし、ペアリングファイルがある状態で"
+                 + "使います。StikDebugを開かずに、このAppNextプロセスへ"
+                 + "JITを付けます。TXM搭載機では、ゲストアプリ側が"
+                 + "universal.jsのbrkプロトコルに対応している場合に"
+                 + "効きます（対応していないアプリには後付けできません）。"
+                 + "マルチタスクで別プロセス起動中のアプリは対象外です。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { jit.refreshPreflight() }
+    }
+}
