@@ -5,25 +5,23 @@ under us, this fails loudly and the workflow publishes nothing.
 
 Modifications:
   - appnext/patches/appnext-lc.patch: AppNext2/3 container names,
-    JIT/data-management wording, app-group spoofing (patch 0018:
-    group.com.rileytestut.AltStore, emulated group container, pairing
-    keychain seeding, prefersRemoteAltServer), default source =
-    AppNext source only (redirect hook), display-string rebrand
-    hook, Discover-tab compositional-layout NaN-inset sanitize hook.
-    The store's colors/UI are intentionally left stock.
-  - appnext/hostsign/: host-side Apple ID login, certificate
-    extraction, IPA install and refresh (AltSign + minimuxer
-    SwiftPM dependencies pinned by revision), linked from Settings
-    as 「署名・インストール」. Imported E-Sign packages sign with
-    their bundled profile.
-  - appnext/patches/appnext-cert.patch: certificate import/export
-    for the builtin AltStore via the Documents 証明書 folder
-    (.zip package / .p12 / .mobileprovision, password .txt), writing
-    AltStore's keychain signing-certificate slots directly; export
-    mirrors to 証明書/Exported/. No document picker involved.
+    JIT/data-management wording, SideStore (Beta) builtin-store
+    support: real app group (group.com.SideStore.SideStore), pairing
+    file seeding into SideStore's Documents, certificate bridge
+    (SideStore keychain signingCertificate -> host JIT-less
+    placement, host/imported certificate -> SideStore slots,
+    Documents 証明書 folder import/export), default source =
+    AppNext source, display-string rebrand hook (SideStore name
+    kept), compositional-layout NaN-inset sanitize hook.
+  - appnext/hostsign/: host-side AppNext store: SideStore
+    certificate/session sync, certificate import, IPA install and
+    refresh (AltSign + minimuxer SwiftPM dependencies pinned by
+    revision), linked from Settings as 「署名・インストール」.
+    Imported E-Sign packages sign with their bundled profile.
+    Apple ID login itself happens only in SideStore.
   - Localizable.xcstrings: brand rebrand of every localized value
-    (URLs protected) + Japanese fill for keys upstream has not
-    translated yet.
+    (URLs protected, SideStore name kept) + Japanese fill for keys
+    upstream has not translated yet.
   - InfoPlist.strings in every locale: CFBundleName = AppNext.
   - Host Info.plist display name, Settings.bundle title.
   - AccentColor -> blue #007AFF (host only).
@@ -107,8 +105,8 @@ def rebrand(text):
     tmp = URL_RE.sub(stash, text)
     tmp = tmp.replace('LiveContainers', NEW_NAME)
     tmp = tmp.replace('LiveContainer', NEW_NAME)
-    tmp = tmp.replace('SideStore', NEW_NAME)
-    tmp = tmp.replace('AltStore', NEW_NAME)
+    # The builtin store keeps its SideStore name.
+    tmp = tmp.replace('AltStore', 'SideStore')
     for i, u in enumerate(urls):
         tmp = tmp.replace(f'\x00URL{i}\x00', u)
     return tmp
@@ -130,40 +128,44 @@ def replace_in_file(path, pairs, label):
     open(path, 'w', encoding='utf-8').write(text)
 
 
-def step_patch(tree, patch_path, cert_patch_path):
+def step_patch(tree, patch_path):
     log('applying appnext-lc.patch')
     r = subprocess.run(['git', '-C', tree, 'apply', '--whitespace=nowarn',
                         os.path.abspath(patch_path)],
                        capture_output=True, text=True)
     if r.returncode != 0:
         fail(f'git apply failed (upstream drift?):\n{r.stderr}')
-    log('applying appnext-cert.patch')
-    r = subprocess.run(['git', '-C', tree, 'apply', '--whitespace=nowarn',
-                        os.path.abspath(cert_patch_path)],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        fail(f'cert patch git apply failed (upstream drift?):\n{r.stderr}')
     hooks = open(os.path.join(tree, 'SideStoreSupport',
                               'SideStoreHooks.m'), encoding='utf-8').read()
-    for needle in ('group.com.rileytestut.AltStore',
-                   'devicePairingFile', 'prefersRemoteAltServer',
-                   'AppNextSourceRedirectProtocol',
+    for needle in ('group.com.SideStore.SideStore',
+                   'PairingFile_RemoteRP.plist',
+                   'PairingFile_Lockdown.plist',
                    'SSSanitizedContentInsets',
                    'SSInstallCertificateImport',
                    'SSCertificateImportScan',
+                   'SSReadStoreCertificate',
+                   'SSWriteStoreCertificate',
+                   'SSBridgeCertificateToHost',
                    'signingCertificate',
+                   'signingCertificatePassword',
+                   'LCCertificateData',
+                   'SideStoreSigningCertificate.p12',
                    'raw.githubusercontent.com/d51youkun/AppNext'):
         if needle not in hooks:
             fail(f'SideStoreHooks.m missing {needle!r} after patch')
     if 'hook_colorNamed' in hooks:
-        fail('store color hook present; store UI must stay stock')
+        fail('store color hook present; blue default is Assets.car')
+    for banned in ('prefersRemoteAltServer', 'devicePairingFile',
+                   'AppNextSourceRedirectProtocol'):
+        if banned in hooks:
+            fail(f'AltStore-era hook {banned!r} still present')
     # The insets hook must be on NSCollectionLayoutItem (the class
     # defining setContentInsets:); on Group it swaps Item's IMP and
     # plain items crash with unrecognized hook_setContentInsets:.
     if '@implementation NSCollectionLayoutItem(SideStoreHooksLayout)' not in hooks \
             or 'NSCollectionLayoutGroup(SideStoreHooksLayout)' in hooks:
         fail('layout insets hook must target NSCollectionLayoutItem')
-    log('  patch applied; hooks verified, no store color hook')
+    log('  patch applied; SideStore hooks verified')
 
 
 # SwiftPM dependencies for the host-side signing engine. Branch
@@ -217,7 +219,7 @@ def step_hostsign(tree, hostsign_dir):
                 } header: {
                     Text("AppNext")
                 } footer: {
-                    Text("Apple IDログイン、証明書の取り出し、IPAインストール、リフレッシュを本体側で行います。")
+                    Text("Apple IDログインはSideStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは本体側でも行えます。")
                         .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
@@ -397,8 +399,8 @@ def step_host_plist_and_settings(tree):
     root = os.path.join(tree, 'Resources', 'Settings.bundle', 'Root.plist')
     if os.path.exists(root):
         text = open(root, encoding='utf-8').read()
-        new = text.replace('Open SideStore', f'Open {NEW_NAME}')
-        new = new.replace('LiveContainer', NEW_NAME)
+        # 'Open SideStore' keeps the SideStore name.
+        new = text.replace('LiveContainer', NEW_NAME)
         if new != text:
             open(root, 'w', encoding='utf-8').write(new)
             log('  Settings.bundle Root.plist rebranded')
@@ -490,11 +492,10 @@ def main():
     ap.add_argument('--tree', required=True, help='upstream source tree')
     ap.add_argument('--assets', required=True, help='appnext/assets dir')
     ap.add_argument('--patch', required=True)
-    ap.add_argument('--cert-patch', required=True)
     ap.add_argument('--hostsign', required=True)
     ap.add_argument('--version', required=True)
     args = ap.parse_args()
-    step_patch(args.tree, args.patch, args.cert_patch)
+    step_patch(args.tree, args.patch)
     step_hostsign(args.tree, args.hostsign)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
