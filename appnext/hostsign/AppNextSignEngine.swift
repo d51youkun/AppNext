@@ -294,10 +294,10 @@ final class AppNextSignEngine: ObservableObject {
                 do {
                     try storeCertificate(sideStoreCert)
                     certificateDescription =
-                        "証明書: \(sideStoreCert.serialNumber)（SideStoreで取得）"
-                    log("SideStoreの証明書を取り込みました: \(sideStoreCert.serialNumber)。JITレスにも配置しました")
+                        "証明書: \(sideStoreCert.serialNumber)（AppNextStoreで取得）"
+                    log("AppNextStoreの証明書を取り込みました: \(sideStoreCert.serialNumber)。JITレスにも配置しました")
                 } catch {
-                    log("SideStoreの証明書を取り込めませんでした: \(error.localizedDescription)")
+                    log("AppNextStoreの証明書を取り込めませんでした: \(error.localizedDescription)")
                 }
             }
         } else if let certificate {
@@ -319,7 +319,7 @@ final class AppNextSignEngine: ObservableObject {
               let token = String(data: tokenData, encoding: .utf8),
               !email.isEmpty, !adsid.isEmpty, !token.isEmpty else {
             throw AppNextSignError.message(
-                "SideStoreでApple IDにログインしてください。ログインすると証明書が抽出され、本体側の署名・リフレッシュにも使えます")
+                "AppNextStoreでApple IDにログインしてください。ログインすると証明書が抽出され、本体側の署名・リフレッシュにも使えます")
         }
         let anisette = try await fetchAnisetteData()
         let account = ALTAccount()
@@ -334,7 +334,7 @@ final class AppNextSignEngine: ObservableObject {
                     continuation.resume(returning: teams)
                 } else {
                     continuation.resume(throwing: error ?? AppNextSignError.message(
-                        "チームを取得できませんでした。SideStoreで再度ログインしてください"))
+                        "チームを取得できませんでした。AppNextStoreで再度ログインしてください"))
                 }
             }
         }
@@ -346,7 +346,7 @@ final class AppNextSignEngine: ObservableObject {
         teamDescription = "\(chosen.name) (\(chosen.identifier))"
         keychainWrite("teamID", chosen.identifier.data(using: .utf8))
         keychainWrite("teamName", chosen.name.data(using: .utf8))
-        log("SideStoreのログイン情報でセッションを引き継ぎました: \(email) / チーム \(teamDescription)")
+        log("AppNextStoreのログイン情報でセッションを引き継ぎました: \(email) / チーム \(teamDescription)")
     }
 
     private func keychainRead(_ account: String) -> String? {
@@ -506,7 +506,7 @@ final class AppNextSignEngine: ObservableObject {
         let portalCerts = try await fetchCertificates(team: team, session: session)
         var candidates: [(ALTCertificate, String)] = []
         if let sideStoreCert = readSideStoreCertificate() {
-            candidates.append((sideStoreCert, "SideStoreの証明書"))
+            candidates.append((sideStoreCert, "AppNextStoreの証明書"))
         }
         if let storedData = keychainReadData("certificateP12"),
            let stored = try? ALTCertificate(p12Data: storedData, password: "") {
@@ -826,7 +826,7 @@ final class AppNextSignEngine: ObservableObject {
     /// portal lists for the team so signing/refresh use it right away.
     private func adoptImportedCertificateIfPossible() async {
         guard let team, let session else {
-            log("プロファイルが一致するアプリはそのまま署名できます。一致しないアプリはSideStoreでApple IDにログインすると、この証明書でプロファイルを取得して署名・リフレッシュできます")
+            log("プロファイルが一致するアプリはそのまま署名できます。一致しないアプリはAppNextStoreでApple IDにログインすると、この証明書でプロファイルを取得して署名・リフレッシュできます")
             return
         }
         do {
@@ -1430,9 +1430,9 @@ final class AppNextSignEngine: ObservableObject {
         }
         guard let team, let session, let certificate else {
             if !allImportedCertificates().isEmpty {
-                throw AppNextSignError.message("インポートした証明書はありますが、このアプリに一致するプロファイルがありません。SideStoreでApple IDにログインすると、その証明書でプロファイルを取得して署名・リフレッシュできます")
+                throw AppNextSignError.message("インポートした証明書はありますが、このアプリに一致するプロファイルがありません。AppNextStoreでApple IDにログインすると、その証明書でプロファイルを取得して署名・リフレッシュできます")
             }
-            throw AppNextSignError.message("署名できる証明書がありません。SideStoreでApple IDにログインするか、既存の証明書をインポートしてください")
+            throw AppNextSignError.message("署名できる証明書がありません。AppNextStoreでApple IDにログインするか、既存の証明書をインポートしてください")
         }
         try await ensureDeviceRegistered(team: team, session: session)
         let suffix = team.type == .free ? ".\(team.identifier)" : ""
@@ -1464,7 +1464,7 @@ final class AppNextSignEngine: ObservableObject {
         log("署名整合性: プロファイル=\(profile.bundleIdentifier) チーム=\(profile.teamIdentifier) 対象=\(bundleID)")
         log("エンタイトルメント: \(profile.entitlements)")
         if bundleID == "com.kdt.livecontainer" {
-            log("AppNext本体のリフレッシュ: アプリグループに group.com.SideStore.SideStore が無いとSideStoreのデータが見えなくなる場合があります")
+            log("AppNext本体のリフレッシュ: アプリグループに group.com.AppNextStore.AppNextStore が無いとAppNextStoreのデータが見えなくなる場合があります")
         }
     }
 
