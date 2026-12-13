@@ -151,13 +151,18 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     func seedBuiltInEnablerIfNeeded() {
         let defaults = LCUtils.appGroupUserDefault
         if !UserDefaults.standard.bool(
-            forKey: "AppNextJITEnablerSeededV2") {
+            forKey: "AppNextJITEnablerSeededV3") {
             UserDefaults.standard.set(
-                true, forKey: "AppNextJITEnablerSeededV2")
+                true, forKey: "AppNextJITEnablerSeededV3")
             let current = defaults.integer(forKey: "LCJITEnablerType")
             let address = defaults.string(
                 forKey: "LCSideJITServerAddress") ?? ""
-            if current == 0, address.isEmpty {
+            // 0 = SideJITServer default (no address configured),
+            // 4 = SideStore/AppNextStore (2026-12-13 device video:
+            // guest launches were routed there, so the built-in
+            // helper never ran at guest-launch time). Switch once;
+            // the settings picker can change it back afterwards.
+            if (current == 0 && address.isEmpty) || current == 4 {
                 defaults.set(7, forKey: "LCJITEnablerType")
             }
         }
@@ -216,6 +221,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     private var finished = true
     private var firstEventWatchdog: DispatchWorkItem?
     private var overallWatchdog: DispatchWorkItem?
+    private var enableTimeoutWatchdog: DispatchWorkItem?
 
     // MARK: - Preflight
 
@@ -609,9 +615,38 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         firstEventWatchdog = first
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: first)
         // prepare/reset are bounded work (DDI download included).
-        // enable may legitimately block while the universal script
-        // waits for the guest's brk protocol, so it has no overall
-        // timeout; the user cancels explicitly.
+        // enable legitimately blocks while the script waits for
+        // the guest's brk protocol, but it must not wait forever:
+        // with no guest allocation starting it sat at
+        // "Handling signal 1" for 45s+ with neither completion nor
+        // failure (2026-12-13 video, forceScript off). Bound it:
+        // standalone attach gets 120s to launch a JIT guest,
+        // a guest launch gets 180s for its allocator to call in.
+        // On timeout the helper is stopped and the failure state
+        // (retryable, auto-enable untouched) is shown. The host
+        // deliberately does not fake the brk calls itself:
+        // completing/detaching the script before the guest
+        // allocates would leave the guest's regions unprepared
+        // and its later brk unanswered on TXM hardware.
+        if command == .enable {
+            let limit: TimeInterval = enablePurpose.isEmpty ? 120 : 180
+            let timeout = DispatchWorkItem { [weak self] in
+                guard let self, !self.finished else { return }
+                self.ext?._kill(9)
+                self.finish(ok: false,
+                            message: "時間切れです（\(Int(limit))秒）。"
+                                + "ゲストアプリ側のJIT割り当てが"
+                                + "始まらなかったため、スクリプトは"
+                                + "完了しませんでした。アプリの設定で"
+                                + "「JITで起動」をオンにし、必要なら"
+                                + "JIT起動スクリプト（universal.js等）を"
+                                + "選んで、アプリ起動からやり直して"
+                                + "ください。自動有効化はそのままです")
+            }
+            enableTimeoutWatchdog = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit,
+                                          execute: timeout)
+        }
         if command != .enable {
             let overall = DispatchWorkItem { [weak self] in
                 guard let self, !self.finished else { return }
@@ -639,7 +674,14 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// Aggregate repetitive script lines host-side too (defense in
     /// depth; the helper already aggregates). The screen must never
     /// fill with log spam (2026-12-12 video).
-    private func appendLog(_ message: String) {
+    private func appendLog(_ rawMessage: String) {
+        // Raw attach_response register dumps filled the screen
+        // (2026-12-13 video); keep one short line instead.
+        let message = rawMessage.contains("attach_response")
+            ? "デバッガが接続しました（attach_response）"
+            : rawMessage.count > 160
+                ? String(rawMessage.prefix(160)) + "…"
+                : rawMessage
         let key: String?
         if message.contains("Failed to extract registers") {
             key = "registers"
@@ -775,8 +817,10 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         resultText = (ok ? "✅ " : "⚠️ ") + message
         firstEventWatchdog?.cancel()
         overallWatchdog?.cancel()
+        enableTimeoutWatchdog?.cancel()
         firstEventWatchdog = nil
         overallWatchdog = nil
+        enableTimeoutWatchdog = nil
         listener?.invalidate()
         listener = nil
         launch = nil
@@ -878,7 +922,10 @@ struct AppNextJITSection: View {
                     }
                     Text("デバッガ接続後は、JITで起動する設定の"
                          + "ゲストアプリを起動してください。アプリ側の"
-                         + "JIT割り当てが始まるとスクリプトが完了します")
+                         + "JIT割り当てが始まるとスクリプトが完了します。"
+                         + "割り当てが始まらない場合は時間切れで"
+                         + "失敗表示になり、再試行できます"
+                         + "（待機中と失敗は区別して表示します）")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
