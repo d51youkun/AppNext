@@ -599,6 +599,15 @@ def main():
           '次回起動時から自動でJITを有効化'.encode('utf-8') in lcsui
           or '次回起動時から自動でJITを有効化'.encode('utf-16-le')
           in lcsui)
+    check('JIT settings-menu target trace',
+          '対象ゲスト'.encode('utf-8') in lcsui
+          or '対象ゲスト'.encode('utf-16-le') in lcsui)
+    check('JIT script assignment trace',
+          '対象ゲストに割り当て'.encode('utf-8') in lcsui
+          or '対象ゲストに割り当て'.encode('utf-16-le') in lcsui)
+    check('JIT Mac companion guidance trace',
+          'MacのAppNext Loader'.encode('utf-8') in lcsui
+          or 'MacのAppNext Loader'.encode('utf-16-le') in lcsui)
     check('pairing export trace',
           'ペアリングファイルを取り出す'.encode('utf-8') in lcsui
           or 'ペアリングファイルを取り出す'.encode('utf-16-le') in lcsui)
