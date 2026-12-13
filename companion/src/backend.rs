@@ -432,7 +432,7 @@ pub async fn revoke_certificate(shared: Arc<Shared>, serial_number: String) -> R
 pub async fn refresh_devices(shared: Arc<Shared>) -> Result<(), String> {
     let devices = pairing::list_devices().await?;
     if devices.is_empty() {
-        shared.log("デバイスが見つかりません。iPadをUSB接続し、「信頼」を押してください。");
+        shared.log(format!("デバイスが見つかりません。iPadをUSB接続し、「信頼」を押してください。{}", pairing::TRUST_GUIDANCE));
     } else {
         shared.log(format!("デバイス {} 台が見つかりました", devices.len()));
     }
