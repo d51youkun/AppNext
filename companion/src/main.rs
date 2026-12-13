@@ -766,7 +766,7 @@ impl App {
 
     fn ui_pairing(&mut self, ui: &mut egui::Ui) {
         ui.heading("ペアリングファイル");
-        ui.label("LiveContainer／AppNextの端末内リフレッシュ用ペアリングファイルを生成します。");
+        ui.label("AppNextの端末内リフレッシュ用ペアリングファイルを生成します。");
         if self.device().is_none() {
             ui.label("デバイスが未接続です。");
             return;
@@ -794,7 +794,7 @@ impl App {
         ui.heading("インストール済みアプリへ配置");
         let targets = pairing::pairing_targets(&self.installed_apps);
         if targets.is_empty() {
-            ui.label("配置先（AppNext / LiveContainer / SideStore / StikDebug / Feather）が見つかりません。「デバイス」タブで一覧を更新してください。");
+            ui.label("配置先（AppNext / AppNextStore / StikDebug / Feather）が見つかりません。「デバイス」タブで一覧を更新してください。");
         }
         for (name, bundle_id, path) in targets {
             ui.horizontal(|ui| {
@@ -944,7 +944,7 @@ impl App {
             "手順: ①「準備」でDDIをマウント ②AppNextを起動してプロセス一覧を更新し対象を選ぶ（またはアプリを起動してJIT） ③「JITを有効化」。TXM機（iOS 26以降）では、実行中にAppNext側でゲストアプリを起動すると完了します。",
         );
         ui.label(
-            "対象は署名して入れたアプリ（get-task-allow付き）だけです。インストール済みアプリ全件は表示しません。AppNext内で動くゲストはホスト（AppNext / LiveContainer）と同じプロセス、マルチタスクのゲストは LiveProcess プロセスが対象です。",
+            "対象は署名して入れたアプリ（get-task-allow付き）だけです。インストール済みアプリ全件は表示しません。AppNext内で動くゲストはホスト（AppNext）と同じプロセス、マルチタスクのゲストは LiveProcess プロセスが対象です。",
         );
         egui::CollapsingHeader::new("信頼の通知が来ないとき")
             .default_open(true)
