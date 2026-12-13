@@ -93,6 +93,21 @@ def main():
           'com.apple.itunes.ipa' in doc_utis, str(sorted(doc_utis)))
     check('local network usage description present',
           bool(info.get('NSLocalNetworkUsageDescription')))
+    # Mic/camera TCC (2026-12-13): host + LiveProcess (multitask
+    # guest process) must both carry Japanese usage descriptions,
+    # or a guest call fails instead of prompting.
+    check('host mic/camera usage descriptions ja',
+          'マイク' in str(info.get('NSMicrophoneUsageDescription'))
+          and 'カメラ' in str(info.get('NSCameraUsageDescription')),
+          str(info.get('NSMicrophoneUsageDescription')))
+    lp_info = plist('PlugIns/LiveProcess.appex/Info.plist')
+    check('LiveProcess mic/camera usage descriptions ja',
+          'マイク' in str(lp_info.get('NSMicrophoneUsageDescription'))
+          and 'カメラ' in str(lp_info.get('NSCameraUsageDescription'))
+          and bool(lp_info.get('NSPhotoLibraryUsageDescription'))
+          and bool(lp_info.get(
+              'NSLocationWhenInUseUsageDescription')),
+          str(lp_info.get('NSMicrophoneUsageDescription')))
     check('remotepairing bonjour services declared',
           '_remotepairing._tcp' in info.get('NSBonjourServices', []),
           str(info.get('NSBonjourServices')))
