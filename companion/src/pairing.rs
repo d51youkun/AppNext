@@ -351,7 +351,14 @@ pub fn pairing_targets(installed: &[InstalledApp]) -> Vec<(String, String, Strin
     let mut result = Vec::new();
     for (name, path) in PAIRING_TARGETS {
         if let Some(bundle_id) = by_name.get(*name) {
-            result.push((name.to_string(), bundle_id.clone(), path.to_string()));
+            // Display names use AppNext branding even when the
+            // installed app still carries an older display name.
+            let display = match *name {
+                "LiveContainer" => "AppNext",
+                "SideStore" => "AppNextStore",
+                other => other,
+            };
+            result.push((display.to_string(), bundle_id.clone(), path.to_string()));
         }
     }
     result
