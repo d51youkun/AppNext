@@ -480,12 +480,15 @@ def step_builtin_stikdebug(tree):
         }
     }
 
-    // Built-in StikDebug (primary + AppNext2; AppNext3 archives
-    // strip the framework, so stikDebugExist gates it there).
-    // User instruction 2026-12-13: 「AppNext本体にもいれて。」
+    // AppNext2 only: the built-in StikDebug takes the place the
+    // built-in store has in the primary container. Primary and
+    // AppNext3 never select it.
     if([selectedApp isEqualToString:@"builtinStikDebug"] && stikDebugExist) {
-        isSideStore = true;
-        isBuiltinStikDebug = true;
+        NSString *hostScheme = isLiveProcess ? [lcUserDefaults stringForKey:@"hostUrlScheme"] : lcAppUrlScheme;
+        if([hostScheme isEqualToString:@"appnext2"] || [hostScheme isEqualToString:@"livecontainer2"]) {
+            isSideStore = true;
+            isBuiltinStikDebug = true;
+        }
     }""", 1),
     ], 'builtin stikdebug bootstrap')
 
@@ -636,72 +639,21 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
         }
     }
 
-    // Built-in StikDebug: primary container and AppNext2 (the
-    // framework is stripped from AppNext3 archives, so existence
-    // is the gate). User instruction 2026-12-13:
-    // 「AppNext本体にもいれて。」
+    // AppNext2 built-in StikDebug: available only in the second
+    // container, where it takes the built-in store's slot.
     static var builtinStikDebugAvailable: Bool {
-        return UserDefaults.stikDebugExist()
+        guard UserDefaults.stikDebugExist() else {
+            return false
+        }
+        let scheme = LCUtils.appUrlScheme()?.lowercased()
+        return scheme == "appnext2" || scheme == "livecontainer2"
     }
 
     static func openStikDebug(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
-        // AppNextSelfAttachGuard (1.4.7): in the primary container
-        // the built-in StikDebug runs in a LiveProcess scene hosted
-        // by this very process. Tapping "AppNext" inside it attaches
-        // the debugger to the host process itself; the universal
-        // script then waits for a brk answer from an idle host while
-        // the host scene that presents StikDebug is stopped/hidden,
-        // leaving a black screen with no way back (device report
-        // 2026-12-13). Route to AppNext2's built-in StikDebug when
-        // that container is installed -- attaching to the primary
-        // from another container is the proven path -- and only
-        // open the embedded copy here when there is no AppNext2
-        // (still useful for AppNext2/3 targets and script setup;
-        // self-JIT then goes through the built-in JIT enabler).
-        if UserDefaults.sideStoreExist() {
-            for scheme in ["appnext2", "livecontainer2"] {
-                guard let probe = URL(string: "\(scheme)://"),
-                      UIApplication.shared.canOpenURL(probe) else {
-                    continue
-                }
-                var components = URLComponents()
-                components.scheme = scheme
-                components.host = "livecontainer-launch"
-                var queryItems = [URLQueryItem(name: "bundle-name",
-                                               value: "builtinStikDebug")]
-                if let urlStr, !urlStr.isEmpty {
-                    queryItems.append(URLQueryItem(
-                        name: "open-url",
-                        value: Data(urlStr.utf8).base64EncodedString()))
-                }
-                components.queryItems = queryItems
-                guard let launchURL = components.url else {
-                    continue
-                }
-                print("AppNextSelfAttachGuard routing StikDebug to \(scheme)")
-                UIApplication.shared.open(launchURL, options: [:]) { success in
-                    if !success {
-                        LCUtils.openEmbeddedStikDebug(delegate: delegate,
-                                                      urlStr: urlStr)
-                    }
-                }
-                return
-            }
-        }
-        openEmbeddedStikDebug(delegate: delegate, urlStr: urlStr)
-    }
-
-    static func openEmbeddedStikDebug(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
         let stikDebugApp = LCAppModel(appInfo: BuiltInStikDebugAppInfo.shared, delegate: delegate)
 
         Task {
-            // Always launch in multitask (LiveProcess) mode: a
-            // non-multitask guest launch replaces the host process
-            // (launchToGuestApp), which looks like AppNext
-            // reopening itself. Multitask keeps the host alive.
-            // User instruction 2026-12-13: 「StikDebugはAppNext
-            // 内蔵にするとAppNext開き直しになるからそこ対策」
-            try await stikDebugApp.runApp(multitask: true, bundleIdOverride: "builtinStikDebug", urlStr: urlStr)
+            try await stikDebugApp.runApp(bundleIdOverride: "builtinStikDebug", urlStr: urlStr)
         }
     }""", 1),
         # JIT enabler: no shared StikDebug guest installed, but
@@ -711,16 +663,15 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                     return false
                 }""",
          """                guard let appToLaunch else {
-                    // Built-in StikDebug in this container: open it
-                    // directly (multitask) instead of round-tripping
-                    // through another container's URL scheme, which
-                    // reopened AppNext. User instruction 2026-12-13.
-                    if LCUtils.builtinStikDebugAvailable {
-                        onServerMessage?("JITの取得は内蔵StikDebugで続行されます。")
-                        LCUtils.openStikDebug(urlStr: launchURLStr)
+                    // AppNext2 has StikDebug built in (the slot the
+                    // built-in store has in the primary container).
+                    if let appNext2URL = URL(string: "appnext2://open-url?url=\\(encodedStr)"),
+                       UIApplication.shared.canOpenURL(appNext2URL) {
+                        onServerMessage?("JITの取得はAppNext2の内蔵StikDebugで続行されます。")
+                        await UIApplication.shared.open(appNext2URL)
                         return false
                     }
-                    onServerMessage?("StikDebugがAppNextにインストールされていません。")
+                    onServerMessage?("StikDebugがAppNextにインストールされていません。AppNext2をインストールすると内蔵StikDebugが使えます。")
                     return false
                 }""", 1),
     ], 'builtin stikdebug open/jit fallback')
@@ -758,7 +709,7 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                                 .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
 
                         }
-                        .accessibilityLabel("内蔵StikDebug")
+                        .accessibilityLabel("AppNext2内蔵StikDebug")
                     } else {""", 1),
         ("""        if appFound == nil && bundleId == "builtinSideStore" {
             appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
@@ -804,27 +755,7 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                 return
             }""", 1),
     ], 'builtin stikdebug app list')
-    # Primary container: AppNextStore keeps the top-left slot and
-    # built-in StikDebug sits next to it as a second leading item.
-    replace_in_file(applist, [
-        ("""                ToolbarItem(placement: .topBarTrailing) {
-                    Button("lc.appList.openLink".loc, systemImage: "link", action: {""",
-         """                ToolbarItem(placement: .topBarLeading) {
-                    if(UserDefaults.sideStoreExist() && LCUtils.builtinStikDebugAvailable) {
-                        Button {
-                            LCUtils.openStikDebug(delegate: self)
-                        } label: {
-                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
-                        }
-                        .accessibilityLabel("内蔵StikDebug")
-                    }
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("lc.appList.openLink".loc, systemImage: "link", action: {""", 1),
-    ], 'builtin stikdebug primary toolbar')
-    log('  builtin stikdebug: primary+AppNext2 toolbar/deep-link/JIT routing')
+    log('  builtin stikdebug: AppNext2 toolbar/deep-link/JIT routing')
 
 
 def step_hostsign(tree, hostsign_dir):
@@ -865,16 +796,10 @@ def step_hostsign(tree, hostsign_dir):
                         Text("署名・インストール")
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button {
-                        LCUtils.openStikDebug()
-                    } label: {
-                        Text("内蔵StikDebugを開く")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 } header: {
                     Text("AppNext")
                 } footer: {
-                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。内蔵StikDebugは、本体自身へのアタッチで画面が黒くなるのを避けるため、AppNext2がある場合はAppNext2側の内蔵StikDebugを開きます（本体へのJITはそちらか「JIT有効化」の内蔵JITで付けてください）。AppNext2が無い場合に本体の内蔵StikDebugで「AppNext」自身を選ぶと黒画面になるため選ばないでください。アプリはiOSのネイティブマルチタスク（Split View／Slide Over／ステージマネージャ）で使えます。")
+                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。")
                         .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
@@ -1105,8 +1030,8 @@ def step_display_names(tree):
           ('Text("SideStore")', 'Text("AppNextStore")', 1)]),
         (os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
                       'LCContainer.swift'),
-         [('LCContainer(folderName: "builtinSideStore", name: "SideStore"',
-           'LCContainer(folderName: "builtinSideStore", name: "AppNextStore"', 1)]),
+         [('LCContainer(folderName: "", name: "SideStore"',
+           'LCContainer(folderName: "", name: "AppNextStore"', 1)]),
         (os.path.join(tree, 'ShareExtension',
                       'ShareExtensionViewModel.swift'),
          [('name: "SideStore",', 'name: "AppNextStore",', 1),
@@ -1228,230 +1153,6 @@ def step_host_plist_and_settings(tree):
             log('  Settings.bundle Root.plist rebranded')
 
 
-def step_tcc_usage_descriptions(tree):
-    """Mic/camera (TCC) for guest apps (2026-12-13).
-
-    Audit: the host Info.plist already carries
-    NSMicrophoneUsageDescription / NSCameraUsageDescription
-    (English "The guest app is requesting..."), so a guest
-    running in the host process can raise the system prompt
-    against AppNext's TCC identity. But guests now launch in
-    multitask by default (1.4.5 seed), i.e. inside the
-    LiveProcess extension process, whose Info.plist carried
-    only Calendars/Reminders usage descriptions -- no
-    microphone/camera/photo/location/... keys. A guest call
-    (LINE voice/video, "マイク／スピーカーに問題が発生しました
-    (N1)") then has no usage description to prompt with in
-    that process and fails instead of asking.
-
-    Fix: Japanese mic/camera usage descriptions on the host,
-    and the full guest permission set (Japanese) on
-    LiveProcess, so whichever process the guest runs in, the
-    system prompt can appear against AppNext. TCC identity is
-    AppNext's (host) either way; guests do not get their own
-    TCC entries. Denied-state guidance is appended to the
-    Settings footer (iOS never re-prompts after a denial).
-    """
-    mic = ('AppNext内のアプリが音声通話や録音のために'
-           'マイクを使います。許可すると通話できるようになります。')
-    cam = ('AppNext内のアプリがビデオ通話や撮影のために'
-           'カメラを使います。許可するとビデオ通話できるように'
-           'なります。')
-    generic = 'AppNext内のアプリがこの許可を要求しています。'
-    host = os.path.join(tree, 'LiveContainer', 'Info.plist')
-    replace_in_file(host, [
-        ('<key>NSCameraUsageDescription</key>\n\t<string>The guest '
-         'app is requesting for this permission.</string>',
-         f'<key>NSCameraUsageDescription</key>\n\t<string>{cam}</string>',
-         1),
-        ('<key>NSMicrophoneUsageDescription</key>\n\t<string>The '
-         'guest app is requesting for this permission.</string>',
-         f'<key>NSMicrophoneUsageDescription</key>\n\t<string>{mic}'
-         '</string>', 1),
-    ], 'host mic/camera usage descriptions')
-    # LiveProcess: mirror the host guest-permission set.
-    keys = {
-        'NSMicrophoneUsageDescription': mic,
-        'NSCameraUsageDescription': cam,
-        'NSPhotoLibraryUsageDescription': generic,
-        'NSPhotoLibraryAddUsageDescription': generic,
-        'NSLocationWhenInUseUsageDescription': generic,
-        'NSLocationAlwaysAndWhenInUseUsageDescription': generic,
-        'NSContactsUsageDescription': generic,
-        'NSFaceIDUsageDescription': generic,
-        'NSBluetoothAlwaysUsageDescription': generic,
-        'NSLocalNetworkUsageDescription': generic,
-        'NSMotionUsageDescription': generic,
-        'NSSpeechRecognitionUsageDescription': generic,
-        'NSUserTrackingUsageDescription': generic,
-        'NSAppleMusicUsageDescription': generic,
-        'NSHealthShareUsageDescription': generic,
-        'NSHealthUpdateUsageDescription': generic,
-        'NSHomeKitUsageDescription': generic,
-        'NSSiriUsageDescription': generic,
-        'NSAlarmKitUsageDescription': generic,
-        'NSBluetoothPeripheralUsageDescription': generic,
-        'NSFallDetectionUsageDescription': generic,
-        'NSGKFriendListUsageDescription': generic,
-        'NSHealthClinicalHealthRecordsShareUsageDescription': generic,
-        'NSIdentityUsageDescription': generic,
-        'NSLocationUsageDescription': generic,
-        'NSNearbyInteractionUsageDescription': generic,
-        'NSNearbyInteractionAllowOnceUsageDescription': generic,
-        'NSSensorKitUsageDescription': generic,
-    }
-    # LiveProcess usage descriptions actually come from
-    # INFOPLIST_KEY_* build settings (they override the source
-    # Info.plist in the packaged appex; verified by IPA check).
-    pbx = os.path.join(tree, 'LiveContainer.xcodeproj',
-                       'project.pbxproj')
-    replace_in_file(pbx, [
-        ('INFOPLIST_KEY_NSCameraUsageDescription = '
-         '"The guest app is requesting for this permission.";',
-         f'INFOPLIST_KEY_NSCameraUsageDescription = "{cam}";', 2),
-        ('INFOPLIST_KEY_NSMicrophoneUsageDescription = '
-         '"The guest app is requesting for this permission.";',
-         f'INFOPLIST_KEY_NSMicrophoneUsageDescription = "{mic}";', 2),
-    ], 'LiveProcess INFOPLIST_KEY mic/camera')
-    lp = os.path.join(tree, 'LiveProcess', 'Info.plist')
-    text = open(lp, encoding='utf-8').read()
-    added = 0
-    for key, value in keys.items():
-        if f'<key>{key}</key>' in text:
-            fail(f'LiveProcess Info.plist already has {key}; drift?')
-        entry = f'\t<key>{key}</key>\n\t<string>{value}</string>\n'
-        anchor = '\t<key>SBAppUsesLocalNotifications</key>'
-        if text.count(anchor) != 1:
-            fail('LiveProcess Info.plist anchor not unique')
-        text = text.replace(anchor, entry + anchor, 1)
-        added += 1
-    if added != len(keys):
-        fail(f'LiveProcess usage descriptions added {added}')
-    open(lp, 'w', encoding='utf-8').write(text)
-    # Denied-state guidance in the Settings footer, plus a
-    # permission request entry (TCC is host-wide; a denied or
-    # never-asked guest may never raise the prompt itself).
-    settings = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
-                            'Settings', 'LCSettingsView.swift')
-    replace_in_file(settings, [
-        ("""                    Button {
-                        LCUtils.openStikDebug()
-                    } label: {
-                        Text("内蔵StikDebugを開く")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }""",
-         """                    Button {
-                        LCUtils.openStikDebug()
-                    } label: {
-                        Text("内蔵StikDebugを開く")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    NavigationLink {
-                        AppNextPermissionView()
-                    } label: {
-                        Text("マイク／カメラ許可")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }""", 1),
-    ], 'settings permission link')
-    replace_in_file(settings, [
-        ('アプリはiOSのネイティブマルチタスク（Split View／'
-         'Slide Over／ステージマネージャ）で使えます。")',
-         'アプリはiOSのネイティブマルチタスク（Split View／'
-         'Slide Over／ステージマネージャ）で使えます。'
-         'マイク／カメラは、アプリ内の通話などで初めて使うときに'
-         '許可ダイアログが出ます。一度「許可しない」を選ぶと'
-         '次から出ないため、その場合はiOSの設定 → プライバシーと'
-         'セキュリティ → マイク（カメラ）→ AppNextをオンに'
-         'してください。")', 1),
-    ], 'settings mic/camera denied guidance')
-    # Root cause beyond TCC (user: permission granted in
-    # Settings, LINE call still fails with N1): app extensions
-    # cannot access the camera or microphone at all (Apple
-    # platform rule, iMessage extensions excepted). A guest in
-    # multitask runs inside the LiveProcess appex, so no TCC
-    # grant can make its mic/camera work there -- and CallKit
-    # is likewise unavailable in an extension. The 1.4.5
-    # multitask-by-default seed therefore broke guest calls.
-    # Fix: VoIP guests (UIBackgroundModes contains "voip":
-    # LINE / WhatsApp / Telegram / Discord / Signal ...) launch
-    # in the host process by default, where mic/camera/CallKit
-    # work against AppNext's TCC identity. An explicit per-app
-    # multitask setting (.yes) or an explicit multitask launch
-    # action still wins.
-    model = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
-                         'LCAppModel.swift')
-    replace_in_file(model, [
-        ("""    public var shouldLaunchInMultitaskMode : Bool {
-        get {
-            if #available(iOS 16.0, *) {
-                return uiIsMultitaskModeSpecificed == .yes ||
-                (uiIsMultitaskModeSpecificed == .default && UserDefaults.standard.bool(forKey: "LCLaunchInMultitaskMode"))
-            } else {
-                return false
-            }
-        }
-    }""",
-         """    public var shouldLaunchInMultitaskMode : Bool {
-        get {
-            if #available(iOS 16.0, *) {
-                if uiIsMultitaskModeSpecificed == .yes {
-                    return true
-                }
-                guard uiIsMultitaskModeSpecificed == .default,
-                      UserDefaults.standard.bool(forKey: "LCLaunchInMultitaskMode") else {
-                    return false
-                }
-                // AppNext: app extensions cannot use the
-                // microphone/camera (or CallKit), so a VoIP
-                // guest in multitask (LiveProcess appex) can
-                // never call. Launch VoIP guests in the host
-                // process by default instead.
-                if let bundlePath = appInfo.bundlePath(),
-                   let plist = NSDictionary(contentsOfFile: bundlePath + "/Info.plist"),
-                   let modes = plist["UIBackgroundModes"] as? [String],
-                   modes.contains("voip") {
-                    print("AppNextVoIPGuestClassicLaunch \\(bundleIdentifier)")
-                    return false
-                }
-                return true
-            } else {
-                return false
-            }
-        }
-    }""", 1),
-    ], 'voip guest classic launch')
-    # PiPManager init grabbed the host audio session
-    # (Playback, active) as soon as the multitask dock touched
-    # PiPManager.shared, which can fight a guest call's
-    # playAndRecord session in another process. Only configure
-    # the session when PiP actually starts.
-    pip = os.path.join(tree, 'LiveContainerSwiftUI',
-                       'MultitaskSupport', 'PiPManager.m')
-    replace_in_file(pip, [
-        ("""- (instancetype)init {
-    NSError* error = nil;
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
-    [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
-    return self;
-}""",
-         """- (instancetype)init {
-    // AppNext: do not grab the host audio session here; an
-    // active Playback session fights guest call audio.
-    // Configured in startPiPWithVC: instead.
-    return self;
-}""", 1),
-        ("""- (void)startPiPWithVC:(AppSceneViewController*)vc {
-    [self.pipController stopPictureInPicture];""",
-         """- (void)startPiPWithVC:(AppSceneViewController*)vc {
-    NSError* audioError = nil;
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&audioError];
-    [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&audioError];
-    [self.pipController stopPictureInPicture];""", 1),
-    ], 'pip audio session deferred')
-    log(f'  TCC: host mic/camera ja + LiveProcess {added} usage '
-        'descriptions + denied guidance + VoIP classic launch')
-
-
 def step_accent_and_icons(tree, assets):
     accent = os.path.join(tree, 'Resources', 'Assets.xcassets',
                           'AccentColor.colorset', 'Contents.json')
@@ -1532,632 +1233,58 @@ def step_version(tree, version):
     open(pbx, 'w', encoding='utf-8').write(text)
     log(f'  version {version} written ({n1} marketing, {n2} project)')
 
-def step_native_multitask(tree):
-    """iOS native multitasking (user instruction 2026-12-13).
 
-    「iOSのネイティブマルチタスクに対応(APpNext内のアプリを
-    マルチタスクで使える。)」
 
-    The host already declares UIApplicationSupportsMultipleScenes
-    and has no UIRequiresFullScreen, so Split View / Slide Over /
-    Stage Manager can place it -- but LCTabView.closeDuplicatedWindow
-    destroyed every second Main scene, which defeated native
-    multi-window use. Allow multiple Main windows instead.
+def step_rollback_seed(tree):
+    """Rollback to the working 1.4.4 launch behaviour (user:
+    「まだダメ。動いてた時に戻して」 2026-12-13).
 
-    Guest apps: the existing LiveProcess multitask already has a
-    native-window mode (MultitaskMode.nativeWindow, each guest in
-    its own iOS window scene), but it defaulted to virtualWindow
-    and guests defaulted to non-multitask launch (which replaces
-    the host process). Seed once: nativeWindow mode +
-    launch-in-multitask by default. The user can change both back
-    in Settings > マルチタスク; the seed runs only once.
-
-    Wall: a guest still runs inside LiveProcess/host scenes, not
-    as its own installed app, so iOS treats windows as AppNext
-    windows (dock/app-switcher identity is AppNext's), and
-    classic-mode / non-shared guests may still need the old
-    single-process launch.
+    1.4.5+ seeded native-window multitask + multitask-by-default
+    into device defaults; reverting the code alone would leave
+    those values behind. On first launch of the rollback build,
+    reset them to the 1.4.4 defaults (virtual window, classic
+    launch) and drop the stale container lock left by the
+    1.4.11/1.4.12 black-window launches. Runs once (marker);
+    Settings > マルチタスク can change both afterwards.
     """
     tabview = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
                            'LCTabView.swift')
     replace_in_file(tabview, [
-        ("""    func closeDuplicatedWindow() {
-        if let session = sceneDelegate.window?.windowScene?.session, DataManager.shared.model.mainWindowOpened {
-            UIApplication.shared.requestSceneSessionDestruction(session, options: nil) { e in
-                print(e)
-            }
-        } else {
-            shouldToggleMainWindowOpen = true
-        }
-        DataManager.shared.model.mainWindowOpened = true
-    }""",
-         """    func closeDuplicatedWindow() {
-        // AppNext: iOS native multitasking (Split View / Slide
-        // Over / Stage Manager) -- allow multiple Main windows
-        // instead of destroying the second scene.
-        shouldToggleMainWindowOpen = true
-        DataManager.shared.model.mainWindowOpened = true
-    }""", 1),
-        ('        .downloadAlert(helper: downloadHelper)',
-         '        .downloadAlert(helper: downloadHelper)\n'
-         '        .task { AppNextNativeMultitaskSeed.runOnce() }',
+        ('        .task { AppNextJITCoordinator.shared.autoEnableIfNeeded() }',
+         '        .task { AppNextRollbackSeed.runOnce() }\n'
+         '        .task { AppNextJITCoordinator.shared.autoEnableIfNeeded() }',
          1),
-    ], 'native multitask tabview')
-    # Seed helper appended to Shared.swift (same module).
-    shared = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
-                          'Shared.swift')
+    ], 'rollback seed launch hook')
+    shared = os.path.join(tree, 'LiveContainerSwiftUI',
+                          'Utilities', 'Shared.swift')
     text = open(shared, encoding='utf-8').read()
-    if 'AppNextNativeMultitaskSeed' in text:
-        fail('AppNextNativeMultitaskSeed already present; drift?')
+    if 'AppNextRollbackSeed' in text:
+        fail('AppNextRollbackSeed already present; drift?')
     text += """
 
-// AppNext iOS native multitasking seed (2026-12-13): native-window
-// multitask mode + launch guests in multitask by default, once.
-// Settings > マルチタスク can change both afterwards.
-enum AppNextNativeMultitaskSeed {
+// AppNext rollback seed (2026-12-13): back to the working 1.4.4
+// defaults -- virtual-window multitask, classic (non-multitask)
+// guest launch -- and drop the stale container lock.
+enum AppNextRollbackSeed {
     static func runOnce() {
-        let marker = "AppNextNativeMultitaskSeedVersion"
+        let marker = "AppNextRollbackSeedVersion"
         guard UserDefaults.standard.integer(forKey: marker) < 1 else {
             return
         }
         UserDefaults.standard.set(1, forKey: marker)
-        // MultitaskMode.nativeWindow == 1 (app-group defaults).
-        LCUtils.appGroupUserDefault.set(1, forKey: "LCMultitaskMode")
-        UserDefaults.standard.set(true, forKey: "LCLaunchInMultitaskMode")
+        print("AppNextRollbackSeed")
+        LCUtils.appGroupUserDefault.set(0, forKey: "LCMultitaskMode")
+        UserDefaults.standard.set(false, forKey: "LCLaunchInMultitaskMode")
+        if let group = LCSharedUtils.appGroupPath() {
+            let lock = group.appendingPathComponent(
+                "LiveContainer/containerLock.plist")
+            try? FileManager.default.removeItem(at: lock)
+        }
     }
 }
 """
     open(shared, 'w', encoding='utf-8').write(text)
-    log('  native multitask: multiple Main windows + native-window seed')
-
-
-def step_multitask_bookmark_fix(tree):
-    """Fix 1.4.5 multitask crash (insertObject nil in
-    AppSceneViewController init, primary + AppNext2).
-
-    Root cause: 1.4.5 launches built-in StikDebug always in
-    multitask mode and seeds multitask-by-default (which also
-    routes the built-in store there). Built-in guests
-    (builtinStikDebug / builtinSideStore) have no bundle under
-    Documents/Applications, so findBundleWithBundleId: returns
-    nil, bundle.bundleURL is nil, its bookmark data is nil, and
-    the unchecked [bookmarks addObject:nil] throws
-    -[__NSArrayM insertObject:atIndex:]: object cannot be nil.
-    The same unchecked add crashed for a private guest whose
-    Tweaks folder did not exist yet.
-
-    Fix at the source, not just a nil guard: built-in guests
-    bookmark their real home folder (Documents/StikDebug or
-    Documents/SideStore, created first) as the first bookmark,
-    which is exactly what LiveProcess expects as
-    specifiedSideStoreContainerPath. Private guests create
-    their container/Tweaks folders before bookmarking. Every
-    bookmark is still nil-checked before insertion, and
-    LiveProcess skips unresolvable bookmarks instead of
-    subscript-assigning nil into its array.
-    """
-    scene = os.path.join(tree, 'LiveContainerSwiftUI',
-                         'MultitaskSupport',
-                         'AppSceneViewController.m')
-    replace_in_file(scene, [
-        ("""    NSExtensionItem *item = [NSExtensionItem new];
-    NSMutableArray* bookmarks = [NSMutableArray array];
-    NSMutableDictionary *userInfo = @{
-        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme,
-        @"selected": _bundleId,
-        @"selectedContainer": _dataUUID,
-        @"bookmarks": bookmarks,
-        @"lcHomePath": NSHomeDirectory(),
-    }.mutableCopy;""",
-         """    NSExtensionItem *item = [NSExtensionItem new];
-    NSMutableArray* bookmarks = [NSMutableArray array];
-    // AppNext 1.4.6: built-in guests have no Applications bundle,
-    // so the old unchecked bookmark adds inserted nil and crashed
-    // (primary + AppNext2). Bookmark the real home folder for
-    // built-ins, create guest folders before bookmarking, and
-    // never insert a nil bookmark.
-    void (^addBookmark)(NSURL*, BOOL) = ^(NSURL *url, BOOL createDirectory) {
-        if(!url) {
-            NSLog(@"AppNextMultitaskBookmarkSkipped nil-url");
-            return;
-        }
-        if(createDirectory) {
-            [NSFileManager.defaultManager createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:nil];
-        }
-        NSData *bookmarkData = [url bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
-        if(bookmarkData) {
-            [bookmarks addObject:bookmarkData];
-        } else {
-            NSLog(@"AppNextMultitaskBookmarkSkipped %@", url.path);
-        }
-    };
-    NSMutableDictionary *userInfo = @{
-        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme ?: @"",
-        @"selected": _bundleId ?: @"",
-        @"selectedContainer": _dataUUID ?: @"",
-        @"bookmarks": bookmarks,
-        @"lcHomePath": NSHomeDirectory(),
-    }.mutableCopy;""", 1),
-        ("""    NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
-        NSData* bookmarkData = [docURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
-        [bookmarks addObject:bookmarkData];
-    } else {
-        bool isSharedApp = false;
-        NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
-        // when mutlitask with private app, we can restrict its sandbox to only its own container
-        if (!isSharedApp) {
-            NSURL *dataURL = [docURL URLByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@", dataUUID]];
-            NSURL *tweaksURL = [docURL URLByAppendingPathComponent:@"Tweaks"];
-            [bookmarks addObject:[bundle.bundleURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
-            NSData* containerBookmark = [dataURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
-            if(containerBookmark) {
-                [bookmarks addObject:containerBookmark];
-            }
-            [bookmarks addObject:[tweaksURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
-        }
-    }""",
-         """    NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
-    BOOL isBuiltinGuest = [bundleId isEqualToString:@"builtinStikDebug"]
-        || [bundleId isEqualToString:@"builtinSideStore"];
-    if (isBuiltinGuest) {
-        // First bookmark must be the guest home folder:
-        // LiveProcess stores it as specifiedSideStoreContainerPath.
-        NSString *homeName = [bundleId isEqualToString:@"builtinStikDebug"]
-            ? @"StikDebug" : @"SideStore";
-        addBookmark([docURL URLByAppendingPathComponent:homeName], YES);
-    } else if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
-        addBookmark(docURL, NO);
-    } else {
-        bool isSharedApp = false;
-        NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
-        // when mutlitask with private app, we can restrict its sandbox to only its own container
-        if (!isSharedApp) {
-            NSURL *tweaksURL = [docURL URLByAppendingPathComponent:@"Tweaks"];
-            if(bundle) {
-                addBookmark(bundle.bundleURL, NO);
-            } else {
-                NSLog(@"AppNextMultitaskBookmarkSkipped no-bundle %@", bundleId);
-            }
-            if(dataUUID.length > 0) {
-                NSURL *dataURL = [docURL URLByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@", dataUUID]];
-                addBookmark(dataURL, YES);
-            }
-            addBookmark(tweaksURL, YES);
-        }
-    }""", 1),
-    ], 'multitask bookmark crash fix')
-    liveprocess = os.path.join(tree, 'LiveProcess', 'main.m')
-    replace_in_file(liveprocess, [
-        ("""        bookmarkedUrls[i] = [NSURL URLByResolvingBookmarkData:bookmarks[i] options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&error];
-        access = [bookmarkedUrls[i] startAccessingSecurityScopedResource];""",
-         """        NSURL *resolvedURL = [NSURL URLByResolvingBookmarkData:bookmarks[i] options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&error];
-        if(resolvedURL) {
-            [bookmarkedUrls addObject:resolvedURL];
-            access = [resolvedURL startAccessingSecurityScopedResource] || access;
-        }""", 1),
-    ], 'multitask bookmark resolve guard')
-    log('  multitask bookmark: built-in home + nil-safe bookmarks')
-
-
-
-def step_1411_fixes(tree):
-    """1.4.11 fixes (2026-12-13 device reports): built-in store
-    black screen, LINE black, black multitask windows left in
-    the app switcher, StikDebug entry invisible in My Apps
-    ("StikDebug内蔵じゃないじゃん"), guest dlopen failure
-    "Library not loaded: /Library/Frameworks/CydiaSubstrate
-    .framework/CydiaSubstrate" from a guest tweak dylib.
-
-    1. 1.4.5 seeded native-window multitask + multitask-by-
-       default; built-in store/guests then launch as LiveProcess
-       native-window scenes that come up black. Seed v2 back to
-       virtual-window + classic default (capability stays in
-       Settings), and launch the built-in store explicitly in
-       the host process.
-    2. Primary StikDebug was a third topBarLeading ToolbarItem
-       with a framework-generated icon; the iPad toolbar dropped
-       it. Merge store + StikDebug into one leading item with a
-       visible text+symbol StikDebug label.
-    3. Rewrite the absolute substrate dependency in-place to
-       @rpath/CydiaSubstrate.framework/CydiaSubstrate (shorter)
-       in the guest executable and every guest dylib/framework,
-       copy the bundled substrate into guest Frameworks at patch
-       time, bump patch revision so existing guests re-patch.
-    """
-    applist = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
-                           'AppList', 'LCAppListView.swift')
-    frame = ('.frame(width: UIFont.preferredFont(forTextStyle: .body)'
-             '.lineHeight, height: UIFont.preferredFont(forTextStyle: '
-             '.body).lineHeight)')
-    replace_in_file(applist, [
-        ("""                ToolbarItem(placement: .topBarLeading) {
-                    if(UserDefaults.sideStoreExist()) {
-                        Button {
-                            LCUtils.openSideStore(delegate: self)
-                        } label: {
-                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                """ + frame + """
-
-                        }
-                    } else if(LCUtils.builtinStikDebugAvailable) {
-                        // AppNext2: built-in StikDebug in the slot
-                        // the built-in store has in the primary.
-                        Button {
-                            LCUtils.openStikDebug(delegate: self)
-                        } label: {
-                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                """ + frame + """
-
-                        }
-                        .accessibilityLabel("内蔵StikDebug")
-                    } else {""",
-         """                ToolbarItem(placement: .topBarLeading) {
-                    if(UserDefaults.sideStoreExist()) {
-                        // AppNextStikDebugToolbarVisible: store and
-                        // StikDebug share ONE leading toolbar item;
-                        // a third leading item was dropped by the
-                        // iPad toolbar (2026-12-13).
-                        HStack(spacing: 14) {
-                            Button {
-                                LCUtils.openSideStore(delegate: self)
-                            } label: {
-                                IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                    """ + frame + """
-                            }
-                            .accessibilityLabel("AppNextStore")
-                            if(LCUtils.builtinStikDebugAvailable) {
-                                Button {
-                                    LCUtils.openStikDebug(delegate: self)
-                                } label: {
-                                    Label("StikDebug", systemImage: "ladybug.fill")
-                                        .labelStyle(.titleAndIcon)
-                                        .font(.subheadline)
-                                }
-                                .accessibilityLabel("内蔵StikDebug")
-                            }
-                        }
-                    } else if(LCUtils.builtinStikDebugAvailable) {
-                        Button {
-                            LCUtils.openStikDebug(delegate: self)
-                        } label: {
-                            Label("StikDebug", systemImage: "ladybug.fill")
-                                .labelStyle(.titleAndIcon)
-                                .font(.subheadline)
-                        }
-                        .accessibilityLabel("内蔵StikDebug")
-                    } else {""", 1),
-        ("""                ToolbarItem(placement: .topBarLeading) {
-                    if(UserDefaults.sideStoreExist() && LCUtils.builtinStikDebugAvailable) {
-                        Button {
-                            LCUtils.openStikDebug(delegate: self)
-                        } label: {
-                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                """ + frame + """
-                        }
-                        .accessibilityLabel("内蔵StikDebug")
-                    }
-                }
-
-""", "", 1),
-    ], '1411 toolbar stikdebug visible')
-
-    ext = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
-                       'LCUtilsExtensions.swift')
-    replace_in_file(ext, [
-        ("""        Task {
-            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
-        }""",
-         """        Task {
-            // AppNextBuiltinStoreClassicLaunch: never route the
-            // built-in store through a LiveProcess multitask
-            // scene; that came up black (2026-12-13).
-            print("AppNextBuiltinStoreClassicLaunch")
-            try await sideStoreApp.runApp(multitask: false, bundleIdOverride: "builtinSideStore", urlStr: urlStr)
-        }""", 1),
-    ], '1411 builtin store classic launch')
-
-    shared = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
-                          'Shared.swift')
-    replace_in_file(shared, [
-        ("""        guard UserDefaults.standard.integer(forKey: marker) < 1 else {
-            return
-        }
-        UserDefaults.standard.set(1, forKey: marker)
-        // MultitaskMode.nativeWindow == 1 (app-group defaults).
-        LCUtils.appGroupUserDefault.set(1, forKey: "LCMultitaskMode")
-        UserDefaults.standard.set(true, forKey: "LCLaunchInMultitaskMode")""",
-         """        guard UserDefaults.standard.integer(forKey: marker) < 2 else {
-            return
-        }
-        UserDefaults.standard.set(2, forKey: marker)
-        // AppNextNativeMultitaskSeedV2: v1 seeded native-window
-        // multitask + multitask-by-default, leaving black
-        // guest/store windows on device (2026-12-13). Restore
-        // virtual-window + classic default once; Settings can
-        // re-enable native windows afterwards.
-        print("AppNextNativeMultitaskSeedV2")
-        LCUtils.appGroupUserDefault.set(0, forKey: "LCMultitaskMode")
-        UserDefaults.standard.set(false, forKey: "LCLaunchInMultitaskMode")""", 1),
-    ], '1411 multitask seed v2')
-
-    macho = os.path.join(tree, 'LiveContainer', 'LCMachOUtils.m')
-    substrate_fn = (
-        '// AppNextSubstrateRewrite: guest tweak dylibs linked\n'
-        '// against the absolute jailbreak substrate path die in\n'
-        '// dyld before TweakLoader runs. Rewrite in-place to\n'
-        '// the @rpath form (bundled substrate is copied into\n'
-        '// the guest Frameworks folder at patch time).\n'
-        'static void AppNextRewriteSubstrateDeps(struct mach_header_64 *header) {\n'
-        '    if(!header || header->magic != MH_MAGIC_64) {\n'
-        '        return;\n'
-        '    }\n'
-        '    struct load_command *command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));\n'
-        '    for(uint32_t i = 0; i < header->ncmds; i++) {\n'
-        '        if(command->cmdsize == 0) {\n'
-        '            break;\n'
-        '        }\n'
-        '        if(command->cmd == LC_LOAD_DYLIB || command->cmd == LC_LOAD_WEAK_DYLIB\n'
-        '           || command->cmd == LC_REEXPORT_DYLIB || command->cmd == LC_LOAD_UPWARD_DYLIB) {\n'
-        '            struct dylib_command *dylib = (struct dylib_command *)command;\n'
-        '            char *name = (char *)dylib + dylib->dylib.name.offset;\n'
-        '            if(strcmp(name, "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate") == 0) {\n'
-        '                const char *replacement = "@rpath/CydiaSubstrate.framework/CydiaSubstrate";\n'
-        '                memset(name, 0, strlen(name));\n'
-        '                strcpy(name, replacement);\n'
-        '                printf("AppNextSubstrateRewrite %s\\n", replacement);\n'
-        '            }\n'
-        '        }\n'
-        '        command = (struct load_command *)((void *)command + command->cmdsize);\n'
-        '    }\n'
-        '}\n'
-        '\n'
-    )
-    replace_in_file(macho, [
-        ('int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInject) {',
-         substrate_fn +
-         'int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInject) {\n'
-         '    AppNextRewriteSubstrateDeps(header);', 1),
-        ('void LCPatchAppBundleFixupARM64eSlice(NSURL *bundleURL) {',
-         'static void AppNextRewriteSubstrateInFile(NSString *path) {\n'
-         '    LCParseMachO(path.fileSystemRepresentation, false, ^(const char *slicePath, struct mach_header_64 *header, int fd, void *filePtr) {\n'
-         '        if(header->cputype == CPU_TYPE_ARM64) {\n'
-         '            AppNextRewriteSubstrateDeps(header);\n'
-         '        }\n'
-         '    });\n'
-         '}\n'
-         '\n'
-         'void LCPatchAppBundleFixupARM64eSlice(NSURL *bundleURL) {', 1),
-        ("""        if ([fileURL.pathExtension isEqualToString:@"dylib"]) {
-            LCPatchMachOFixupARM64eSlice(fileURL.path.fileSystemRepresentation);""",
-         """        if ([fileURL.pathExtension isEqualToString:@"dylib"]) {
-            AppNextRewriteSubstrateInFile(fileURL.path);
-            LCPatchMachOFixupARM64eSlice(fileURL.path.fileSystemRepresentation);""", 1),
-        ("""            NSURL *executableURL = [fileURL URLByAppendingPathComponent:executableName];
-            LCPatchMachOFixupARM64eSlice(executableURL.path.fileSystemRepresentation);""",
-         """            NSURL *executableURL = [fileURL URLByAppendingPathComponent:executableName];
-            AppNextRewriteSubstrateInFile(executableURL.path);
-            LCPatchMachOFixupARM64eSlice(executableURL.path.fileSystemRepresentation);""", 1),
-    ], '1411 substrate rewrite')
-
-    appinfo = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
-                           'LCAppInfo.m')
-    replace_in_file(appinfo, [
-        ('    int currentPatchRev = 7;',
-         '    int currentPatchRev = 8; // AppNext 1.4.11 substrate', 1),
-        ("""        if (!is32bit) {
-            LCPatchAppBundleFixupARM64eSlice([NSURL fileURLWithPath:appPath]);""",
-         """        if (!is32bit) {
-            LCPatchAppBundleFixupARM64eSlice([NSURL fileURLWithPath:appPath]);
-            // AppNextSubstrateGuestCopy: rewritten @rpath
-            // substrate deps resolve inside guest Frameworks.
-            NSString *substrateSrc = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Frameworks/CydiaSubstrate.framework"];
-            NSString *substrateDst = [appPath stringByAppendingPathComponent:@"Frameworks/CydiaSubstrate.framework"];
-            if([fm fileExistsAtPath:substrateSrc] && ![fm fileExistsAtPath:substrateDst]) {
-                [fm createDirectoryAtPath:[appPath stringByAppendingPathComponent:@"Frameworks"] withIntermediateDirectories:YES attributes:nil error:nil];
-                [fm copyItemAtPath:substrateSrc toPath:substrateDst error:nil];
-                NSLog(@"AppNextSubstrateGuestCopy %@", substrateDst);
-            }""", 1),
-    ], '1411 substrate guest copy')
-    log('  1411: toolbar/store/multitask-seed/substrate fixes')
-
-
-def step_1412_fixes(tree):
-    """1.4.12 fixes (2026-12-13 device reports on 1.4.11):
-    - AppNext2 built-in StikDebug tap crashes with
-      -[__NSPlaceholderDictionary initWithObjects:forKeys:count:]
-      attempt to insert nil object from objects[2] in
-      AppSceneViewController init (selectedContainer).
-    - Built-in store and normal guests (YouTube Music etc.)
-      launch to a black screen; black windows pile up in the
-      app switcher.
-
-    Root cause chain: built-in guests' LCContainer folderName
-    was "" and LCAppModel often had no selected container for
-    them (default folder never matches ""), so selectedContainer
-    was nil/empty all the way into launchMultitaskGuestApp ->
-    DecoratedAppSceneViewController -> AppSceneViewController
-    (dictionary nil crash on hosts without the 1.4.6 guard,
-    e.g. an AppNext2 generated earlier), MultitaskManager
-    registered the empty container, and the container-lock
-    lookup for "" could match a stale multitask lock and
-    reroute the launch back to the same container, leaving a
-    black scene/window. Normal guests hit the same stale-lock /
-    multitasking reroute paths.
-
-    Fix at the source: built-in containers get stable non-empty
-    IDs, runApp always selects a container and never writes an
-    empty selectedContainer, multitask launch normalizes
-    bundleId/dataUUID (error instead of black screen when the
-    bundle is unknown), container-lock helpers ignore nil/empty
-    folder names and purge the legacy "" lock, bootstrap never
-    reroutes built-in guests through the container lock, and
-    seed v3 forces virtual-window + classic (non-multitask)
-    default launch once more so the normal launch path is the
-    reliable default again.
-    """
-    # Built-in container IDs: stable and non-empty.
-    container = os.path.join(tree, 'LiveContainerSwiftUI',
-                             'Models', 'LCContainer.swift')
-    replace_in_file(container, [
-        ('let container = LCContainer(folderName: "", name: "SideStore", isShared: false)',
-         'let container = LCContainer(folderName: "builtinSideStore", name: "SideStore", isShared: false) // AppNextBuiltinContainerID', 1),
-    ], '1412 builtin store container id')
-    # StikDebug container is added by step_builtin_stikdebug with
-    # folderName ""; rewrite that anchor in this file's source is
-    # not possible at runtime, so patch the generated Swift here
-    # (step order: builtin_stikdebug runs before this step).
-    replace_in_file(container, [
-        ('let container = LCContainer(folderName: "", name: "StikDebug", isShared: false)',
-         'let container = LCContainer(folderName: "builtinStikDebug", name: "StikDebug", isShared: false) // AppNextBuiltinContainerID', 1),
-    ], '1412 builtin stikdebug container id')
-
-    # runApp: always select a container; never persist empty
-    # selectedContainer.
-    model = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
-                         'LCAppModel.swift')
-    replace_in_file(model, [
-        ("""        if let containerFolderName {
-            uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
-        }""",
-         """        if let containerFolderName {
-            uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
-        }
-        // AppNextBuiltinContainerID: built-in guests used to end
-        // up with no selected container (nil selectedContainer
-        // crashed multitask launch / black-screened classic
-        // launch). Always fall back to the first container.
-        if uiSelectedContainer == nil {
-            uiSelectedContainer = uiContainers.first
-        }
-        print("AppNextBuiltinContainerID runApp selected=\(uiSelectedContainer?.folderName ?? "nil")")""", 1),
-        ('        UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")',
-         """        let selectedFolder = uiSelectedContainer?.folderName
-        UserDefaults.standard.set((selectedFolder?.isEmpty == false ? selectedFolder : bundleIdOverride) ?? appInfo.relativeBundlePath, forKey: "selectedContainer")""", 1),
-    ], '1412 runapp container selection')
-
-    # Multitask launch: normalize IDs, fail loudly not black.
-    lcutils_m = os.path.join(tree, 'LiveContainerSwiftUI',
-                             'Utilities', 'LCUtils.m')
-    replace_in_file(lcutils_m, [
-        ("""    NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
-    NSString* bundleId = [lcUserDefaults stringForKey:@"selected"];
-    NSString* dataUUID = [lcUserDefaults stringForKey:@"selectedContainer"];""",
-         """    NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
-    NSString* bundleId = [lcUserDefaults stringForKey:@"selected"];
-    NSString* dataUUID = [lcUserDefaults stringForKey:@"selectedContainer"];
-    // AppNextBuiltinContainerID: nil/empty dataUUID inserted
-    // into the userInfo dictionary crashed AppSceneViewController
-    // (objects[2]) and empty IDs matched stale container locks,
-    // leaving black windows. Normalize here at the source.
-    if(bundleId.length == 0) {
-        NSError *error = [NSError errorWithDomain:displayName ?: @"AppNext" code:3 userInfo:@{NSLocalizedDescriptionKey: @"起動するアプリが特定できませんでした。AppNextを再起動してからもう一度試してください。"}];
-        if (completionHandler) completionHandler(nil, error);
-        return;
-    }
-    if(dataUUID.length == 0) {
-        dataUUID = bundleId;
-        NSLog(@"AppNextBuiltinContainerID multitask dataUUID fallback %@", dataUUID);
-    }""", 1),
-    ], '1412 multitask launch normalize')
-
-    # AppSceneViewController: normalize at init too (defense in
-    # depth for regenerated containers / deep links).
-    scene = os.path.join(tree, 'LiveContainerSwiftUI',
-                         'MultitaskSupport',
-                         'AppSceneViewController.m')
-    replace_in_file(scene, [
-        ("""    self.delegate = delegate;
-    self.dataUUID = dataUUID;
-    self.bundleId = bundleId;""",
-         """    self.delegate = delegate;
-    // AppNextBuiltinContainerID: never carry nil/empty IDs into
-    // the userInfo dictionary, scene persistence identifier, or
-    // multitask registration.
-    self.bundleId = bundleId.length > 0 ? bundleId : @"builtinGuest";
-    self.dataUUID = dataUUID.length > 0 ? dataUUID : self.bundleId;
-    bundleId = self.bundleId;
-    dataUUID = self.dataUUID;""", 1),
-    ], '1412 scene vc normalize')
-
-    # Container lock: ignore nil/empty, purge legacy "" lock.
-    shared_m = os.path.join(tree, 'LiveContainer',
-                            'LCSharedUtils.m')
-    replace_in_file(shared_m, [
-        ("""+ (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName {
-    NSURL* infoPath = [self containerLockPath];""",
-         """+ (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName {
-    // AppNextBuiltinContainerID: empty folder names matched a
-    // stale multitask lock for "" and rerouted launches back to
-    // the same container (black screen). Never lock-match them.
-    if(folderName.length == 0) {
-        return nil;
-    }
-    NSURL* infoPath = [self containerLockPath];""", 1),
-        ("""+ (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57 {
-    NSURL* infoPath = [self containerLockPath];""",
-         """+ (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57 {
-    if(folderName.length == 0 || lc.length == 0) {
-        return;
-    }
-    NSURL* infoPath = [self containerLockPath];""", 1),
-        ("""        [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
-        [lcUserDefaults setObject:containerFolderName forKey:@"selectedContainer"];""",
-         """        [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
-        // AppNextBuiltinContainerID: deep links for built-in
-        // guests carry no container-folder-name; setObject:nil
-        // would throw. Fall back to the bundle id.
-        [lcUserDefaults setObject:containerFolderName.length > 0 ? containerFolderName : launchBundleId forKey:@"selectedContainer"];""", 1),
-    ], '1412 container lock guards')
-
-    # Bootstrap: built-in guests never reroute via container lock;
-    # empty selectedContainer is treated as absent.
-    boot = os.path.join(tree, 'LiveContainer', 'LCBootstrap.m')
-    replace_in_file(boot, [
-        ("""    NSString* runningLC = [LCSharedUtils getContainerUsingLCSchemeWithFolderName:selectedContainer];""",
-         """    // AppNextBuiltinContainerID: built-in store/StikDebug must
-    // launch in this container, never reroute through a stale
-    // container lock (black screen, 2026-12-13).
-    NSString* runningLC = isSideStore ? nil : [LCSharedUtils getContainerUsingLCSchemeWithFolderName:selectedContainer];""", 1),
-    ], '1412 bootstrap builtin no reroute')
-
-    # MultitaskManager: never register empty containers (that
-    # made isMultitasking() stick true and blocked classic
-    # launches behind the multitask alert / black windows).
-    manager = os.path.join(tree, 'LiveContainerSwiftUI',
-                           'MultitaskSupport',
-                           'MultitaskManager.swift')
-    replace_in_file(manager, [
-        ("""    @objc class func registerMultitaskContainer(container: String) {
-        usingMultitaskContainers.append(container)
-    }""",
-         """    @objc class func registerMultitaskContainer(container: String) {
-        // AppNextBuiltinContainerID
-        guard !container.isEmpty else { return }
-        if !usingMultitaskContainers.contains(container) {
-            usingMultitaskContainers.append(container)
-        }
-    }""", 1),
-    ], '1412 multitask manager guard')
-
-    # Seed v3: virtual window + classic default, once more.
-    shared = os.path.join(tree, 'LiveContainerSwiftUI',
-                          'Utilities', 'Shared.swift')
-    replace_in_file(shared, [
-        ("""        guard UserDefaults.standard.integer(forKey: marker) < 2 else {
-            return
-        }
-        UserDefaults.standard.set(2, forKey: marker)""",
-         """        guard UserDefaults.standard.integer(forKey: marker) < 3 else {
-            return
-        }
-        UserDefaults.standard.set(3, forKey: marker)
-        // AppNextClassicLaunchSeedV3: normal guests and the
-        // built-in store still black-screened on 1.4.11; make
-        // the reliable classic launch path the default again.
-        print("AppNextClassicLaunchSeedV3")""", 1),
-    ], '1412 classic launch seed v3')
-    log('  1412: builtin container ID / nil-lock / classic seed fixes')
+    log('  rollback seed: virtual window + classic launch defaults')
 
 
 def main():
@@ -2175,10 +1302,7 @@ def main():
     step_patch(args.tree, args.patch)
     step_multi_container(args.tree)
     step_builtin_stikdebug(args.tree)
-    step_native_multitask(args.tree)
-    step_multitask_bookmark_fix(args.tree)
-    step_1411_fixes(args.tree)
-    step_1412_fixes(args.tree)
+    step_rollback_seed(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
@@ -2188,7 +1312,6 @@ def main():
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
     step_host_plist_and_settings(args.tree)
-    step_tcc_usage_descriptions(args.tree)
     step_accent_and_icons(args.tree, args.assets)
     step_version(args.tree, args.version)
     log('TRANSFORM OK')
