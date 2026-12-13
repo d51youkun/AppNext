@@ -146,7 +146,6 @@ struct App {
     jit_processes: Vec<jit::JitProcess>,
     jit_selected_pid: Option<u32>,
     jit_search: String,
-    jit_apps_only: bool,
     jit_script_choice: JitScriptChoice,
     jit_custom_file: Option<PathBuf>,
     jit_custom_text: String,
@@ -195,7 +194,6 @@ impl App {
             jit_processes: Vec::new(),
             jit_selected_pid: None,
             jit_search: String::new(),
-            jit_apps_only: false,
             jit_script_choice: JitScriptChoice::Universal,
             jit_custom_file: None,
             jit_custom_text: String::new(),
@@ -253,6 +251,11 @@ impl App {
                 }
                 Event::InstalledApps(apps) => self.installed_apps = apps,
                 Event::JitProcesses(processes) => {
+                    if let Some(pid) = self.jit_selected_pid {
+                        if !processes.iter().any(|p| p.pid == pid) {
+                            self.jit_selected_pid = None;
+                        }
+                    }
                     // AppNext / LiveContainer があれば自動で選ぶ
                     if self.jit_selected_pid.is_none() {
                         self.jit_selected_pid = processes
@@ -498,6 +501,7 @@ impl App {
     fn ui_device(&mut self, ui: &mut egui::Ui) {
         ui.heading("デバイス");
         ui.label("iPadをUSB接続し、iPad側で「信頼」を押してください。ペアリング済みならWi-Fi接続でも表示されます。");
+        ui.label(pairing::TRUST_GUIDANCE);
         if ui
             .add_enabled(!self.busy, egui::Button::new("デバイスを再検索"))
             .clicked()
@@ -863,8 +867,13 @@ impl App {
             "手順: ①「準備」でDDIをマウント ②AppNextを起動してプロセス一覧を更新し対象を選ぶ（またはアプリを起動してJIT） ③「JITを有効化」。TXM機（iOS 26以降）では、実行中にAppNext側でゲストアプリを起動すると完了します。",
         );
         ui.label(
-            "注意: 対象アプリは get-task-allow 付き署名（開発用証明書）である必要があります。AppNext内で動くゲストはホスト（AppNext / LiveContainer）と同じプロセス、マルチタスクのゲストは LiveProcess プロセスが対象です。",
+            "対象は署名して入れたアプリ（get-task-allow付き）だけです。インストール済みアプリ全件は表示しません。AppNext内で動くゲストはホスト（AppNext / LiveContainer）と同じプロセス、マルチタスクのゲストは LiveProcess プロセスが対象です。",
         );
+        egui::CollapsingHeader::new("信頼の通知が来ないとき")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(pairing::TRUST_GUIDANCE);
+            });
         if self.device().is_none() {
             ui.label("デバイスが未接続です。「デバイス」タブで確認してください。");
         }
@@ -981,7 +990,8 @@ impl App {
         }
 
         ui.separator();
-        ui.heading("3-A. 実行中プロセスへJIT");
+        ui.heading("3-A. 署名して入れたアプリ（実行中）へJIT");
+        ui.label("署名して入れたアプリ（get-task-allow付き）のプロセスとLiveProcessだけを表示します。");
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -997,7 +1007,6 @@ impl App {
             }
             ui.label("検索:");
             ui.text_edit_singleline(&mut self.jit_search);
-            ui.checkbox(&mut self.jit_apps_only, "アプリのみ");
         });
         let search = self.jit_search.to_lowercase();
         let mut shown = 0usize;
@@ -1006,9 +1015,6 @@ impl App {
             .max_height(220.0)
             .show(ui, |ui| {
                 for process in self.jit_processes.clone() {
-                    if self.jit_apps_only && !process.is_application {
-                        continue;
-                    }
                     let label = if process.real_app_name.is_empty()
                         || process.real_app_name == process.name
                     {
@@ -1030,10 +1036,10 @@ impl App {
                             format!(
                                 "{label} — PID {}{}",
                                 process.pid,
-                                if process.is_application {
-                                    " [アプリ]"
+                                if process.bundle_id.is_empty() {
+                                    " [LiveProcess]".to_string()
                                 } else {
-                                    ""
+                                    format!(" [{}]", process.bundle_id)
                                 }
                             ),
                         )
@@ -1043,7 +1049,7 @@ impl App {
                     }
                 }
                 if shown == 0 {
-                    ui.label("表示できるプロセスがありません。「プロセス一覧を更新」を押してください（DDI準備が先に必要な場合があります）。");
+                    ui.label("署名して入れたアプリのプロセスがありません。対象アプリ（AppNext等）を起動してから「プロセス一覧を更新」を押してください。判定できない場合は全件表示に戻さず、理由をログに出します。");
                 }
             });
         let selected_process = self
@@ -1083,13 +1089,28 @@ impl App {
         }
 
         ui.separator();
-        ui.heading("3-B. アプリを起動してJIT");
-        ui.label("インストール済みアプリを選ぶか、Bundle IDを直接入力してください。");
+        ui.heading("3-B. 署名して入れたアプリを起動してJIT");
+        ui.label("署名して入れたアプリ（get-task-allow付き）だけを表示します。Bundle IDの手入力はできません。");
+        if ui
+            .add_enabled(
+                !self.busy && self.device().is_some(),
+                egui::Button::new("署名済みアプリ一覧を更新"),
+            )
+            .clicked()
+        {
+            if let Some(device) = self.device() {
+                let shared = self.shared.clone();
+                backend::spawn(
+                    shared.clone(),
+                    backend::refresh_installed_apps(shared, device.udid),
+                );
+            }
+        }
         egui::ScrollArea::vertical()
             .id_salt("jit_installed_apps")
             .max_height(140.0)
             .show(ui, |ui| {
-                for app in self.installed_apps.clone() {
+                for app in self.installed_apps.iter().filter(|a| a.get_task_allow).cloned().collect::<Vec<_>>() {
                     let selected = self.jit_launch_bundle == app.bundle_id;
                     if ui
                         .radio(
@@ -1101,20 +1122,26 @@ impl App {
                         self.jit_launch_bundle = app.bundle_id.clone();
                     }
                 }
-                if self.installed_apps.is_empty() {
-                    ui.label("アプリ一覧が空です。「デバイス」タブで一覧を更新してください。");
+                if self.installed_apps.iter().all(|a| !a.get_task_allow) {
+                    if !self.installed_apps.is_empty()
+                        && self.installed_apps.iter().all(|a| !a.entitlements_known)
+                    {
+                        ui.label("署名情報（Entitlements）を取得できないため、署名して入れたアプリを判定できません。全件表示には戻しません。iPadのロックを解除し、USBで再接続してから「署名済みアプリ一覧を更新」を押してください。");
+                        ui.label(pairing::TRUST_GUIDANCE);
+                    } else {
+                        ui.label("署名して入れたアプリが見つかりません。「署名済みアプリ一覧を更新」を押してください。");
+                    }
                 }
             });
-        ui.horizontal(|ui| {
-            ui.label("Bundle ID:");
-            ui.text_edit_singleline(&mut self.jit_launch_bundle);
-            ui.checkbox(&mut self.jit_kill_existing, "起動中の同じアプリを終了してから起動");
-        });
+        ui.checkbox(&mut self.jit_kill_existing, "起動中の同じアプリを終了してから起動");
         if ui
             .add_enabled(
                 !self.busy
                     && self.device().is_some()
-                    && !self.jit_launch_bundle.trim().is_empty(),
+                    && self
+                        .installed_apps
+                        .iter()
+                        .any(|a| a.get_task_allow && a.bundle_id == self.jit_launch_bundle),
                 egui::Button::new("アプリを起動してJITを有効化"),
             )
             .clicked()
@@ -1153,6 +1180,7 @@ impl App {
         ui.label(
             "うまくいかないとき: ①iPadのロック解除と「信頼」 ②デベロッパモード有効化 ③USB接続で試す ④対象アプリを一度終了して起動し直す ⑤「DDIを取り直して準備」。ログ（下部）に理由が出ます。",
         );
+        ui.label(pairing::TRUST_GUIDANCE);
     }
 
     fn ui_dialogs(&mut self, ctx: &egui::Context) {
