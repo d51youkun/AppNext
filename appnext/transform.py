@@ -1302,8 +1302,8 @@ def main():
     step_patch(args.tree, args.patch)
     step_multi_container(args.tree)
     step_builtin_stikdebug(args.tree)
-    step_rollback_seed(args.tree)
     step_hostsign(args.tree, args.hostsign)
+    step_rollback_seed(args.tree)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
     step_notification(args.tree, args.hostsign)
