@@ -265,18 +265,16 @@ jobs:
           cat > release_notes.md <<EOF
           AppNext $VERSION
 
-          内蔵ストア（SideStore Beta）の Apple ID ログインを直しました。
-
-          - ログイン修正：初回起動時に anisette 設定を自動で整えます（On-Device Anisette を切り、リモートの SideStore (New) サーバー＋同期済み Client Info 上書き＋自動ローテーションOFF、詰まった adi.pb を1回だけリセット）。PTM/TK 401／SPIM 503／Pending ADI session (-45063) でログインできない問題への対処です
-          - 内蔵ストア：SideStore Beta（${SIDESTORE_VERSION}、デフォルト色は青、日本語表示、左上タイトルは AppNextStore）。ソース一覧から SideStore 自体のエントリを消しました。Apple ID ログインは SideStore の仕組みで行います
-          - 証明書の抽出・配置：SideStore でログインすると証明書が抽出され、JITレス配置先と本体側「AppNextストア」の署名・リフレッシュに自動で使われます。本体側に既存の証明書がある場合は SideStore 側へ引き継がれるため、ログインで証明書を作り直す必要はありません。AppNext 側では証明書を失効しません（SideStore の画面で上限時の選択肢が出た場合は、既存の証明書を保持する側を選んでください）
-          - 本体側「AppNextストア」：リフレッシュ／新規インストール／証明書インポート／ペアリングファイル配置・取り出し／進捗バーはそのまま使えます。証明書インポートはファイルアプリの「証明書」フォルダ（.zip / .p12 / .mobileprovision）からもできます。現在の証明書は「証明書/Exported」に書き出されます
-          - ペアリングファイルは SideStore の Documents へ自動で配置され、SideStore 側でペアリングし直した場合は本体側へ戻ります
-          - ホスト：上流 LiveContainer ($short) 最新ソースのフルビルド＋AppNext改造（日本語化、表示名・アイコン AppNext、複数コンテナ AppNext2/3、アクセントは青）
-          - StikDebug 同梱（JIT はこちら経由）
+          - 表示の日本語化：ショートカット（IPAをインストール／アプリを表示／すべてのアプリをリフレッシュ／アプリを起動など）も日本語表示にし、旧表記は AppNext／AppNextStore に置き換えました
+          - 内蔵ストア AppNextStore（デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行います
+          - 証明書の抽出・配置：AppNextStore でログインすると証明書が抽出され、JITレス配置先と本体側「署名・インストール」の署名・リフレッシュに自動で使われます。AppNext 側では証明書を失効しません
+          - 本体側「署名・インストール」：リフレッシュ／新規インストール／証明書インポート／ペアリングファイル配置・取り出し／進捗バーが使えます
+          - 設定「JIT有効化」：対象は署名して入れたアプリだけです
+          - StikDebug 同梱（日本語表示）
           - バンドルID・アプリグループID・既存URLスキームは不変
+          - 起動経路は安定版のままです
 
-          実機確認は未実施です。SideStore で Apple ID にログインできるか、証明書が配置されるか（JITレス診断と本体側リフレッシュ）を確認してください。インストール／リフレッシュには LocalDevVPN とペアリングファイルが必要です。
+          実機確認は未実施です。インストール／リフレッシュには LocalDevVPN とペアリングファイルが必要です。
           EOF
           if gh release view "appnext-$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "Release appnext-$VERSION already exists; refusing to overwrite."
