@@ -132,13 +132,25 @@ struct AppNextPermissionView: View {
                     }
                 }
                 row("カレンダー", eventText(.event)) {
-                    EKEventStore().requestFullAccessToEvents { _, _ in
-                        DispatchQueue.main.async { refresh() }
+                    if #available(iOS 17.0, *) {
+                        EKEventStore().requestFullAccessToEvents { _, _ in
+                            DispatchQueue.main.async { refresh() }
+                        }
+                    } else {
+                        EKEventStore().requestAccess(to: .event) { _, _ in
+                            DispatchQueue.main.async { refresh() }
+                        }
                     }
                 }
                 row("リマインダー", eventText(.reminder)) {
-                    EKEventStore().requestFullAccessToReminders { _, _ in
-                        DispatchQueue.main.async { refresh() }
+                    if #available(iOS 17.0, *) {
+                        EKEventStore().requestFullAccessToReminders { _, _ in
+                            DispatchQueue.main.async { refresh() }
+                        }
+                    } else {
+                        EKEventStore().requestAccess(to: .reminder) { _, _ in
+                            DispatchQueue.main.async { refresh() }
+                        }
                     }
                 }
                 row("Bluetooth", bluetoothText) {
@@ -220,8 +232,12 @@ struct AppNextPermissionView: View {
     }
 
     private var contactsText: String {
+        if #available(iOS 18.0, *),
+           CNContactStore.authorizationStatus(for: .contacts) == .limited {
+            return "許可済み"
+        }
         switch CNContactStore.authorizationStatus(for: .contacts) {
-        case .authorized, .limited: return "許可済み"
+        case .authorized: return "許可済み"
         case .denied: return "許可されていません"
         case .restricted: return "制限されています"
         case .notDetermined: return "未確認（まだ聞かれていません）"
@@ -230,8 +246,14 @@ struct AppNextPermissionView: View {
     }
 
     private func eventText(_ type: EKEntityType) -> String {
+        if #available(iOS 17.0, *) {
+            let status = EKEventStore.authorizationStatus(for: type)
+            if status == .fullAccess || status == .writeOnly {
+                return "許可済み"
+            }
+        }
         switch EKEventStore.authorizationStatus(for: type) {
-        case .fullAccess, .writeOnly, .authorized: return "許可済み"
+        case .authorized: return "許可済み"
         case .denied: return "許可されていません"
         case .restricted: return "制限されています"
         case .notDetermined: return "未確認（まだ聞かれていません）"
