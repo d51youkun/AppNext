@@ -30,14 +30,14 @@ def main():
     data['iconURL'] = ICON
     now = datetime.datetime.now(datetime.timezone.utc)
     iso = now.strftime('%Y-%m-%dT%H:%M:%SZ')
-    desc = (f'AppNext {args.version}：上流 LiveContainer '
-            f'({args.upstream}) に追随した自動ビルドです。内蔵ストアは '
-            f'AppNextStore（{args.store_version}、デフォルト色は青、'
-            '日本語表示）。Apple ID ログインは '
-            'AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と'
-            '本体側の署名・リフレッシュに自動で使われます。'
+    desc = (f'AppNext {args.version}：内蔵ストアは '
+            f'AppNextStore（デフォルト色は青、日本語表示）。'
+            'Apple ID ログインは AppNextStore の仕組みで行い、'
+            '抽出された証明書は JITレス配置と本体側の署名・'
+            'リフレッシュに自動で使われます。'
             'ログイン時の anisette 設定（リモートサーバー＋Client Info）は'
-            '初回起動時に自動で整えます。StikDebug 同梱。')
+            '初回起動時に自動で整えます。StikDebug 同梱。'
+            'ショートカットも日本語表示です。')
 
     apps = data.setdefault('apps', [])
     host = next((a for a in apps
