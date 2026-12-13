@@ -446,6 +446,19 @@ def main():
           'appnext2' in queries and 'appnext3' in queries
           and 'livecontainer2' in queries
           and 'livecontainer3' in queries)
+    # AppNext2 built-in StikDebug (2026-12-13): the second
+    # container carries StikDebug in the built-in store's slot.
+    # The guest framework + LCAppInfo must be bundled, and both
+    # the Swift UI and the host bootstrap must know the
+    # builtinStikDebug guest (gated to appnext2 in transform).
+    check('builtin stikdebug framework bundled',
+          exists('Frameworks/StikDebugApp.framework/StikDebug')
+          and exists('Frameworks/StikDebugApp.framework/LCAppInfo.plist'))
+    check('builtin stikdebug trace',
+          b'builtinStikDebug' in swiftui
+          and 'AppNext2内蔵StikDebug'.encode() in swiftui
+          and b'builtinStikDebug' in host_bin
+          and b'StikDebugApp.framework' in host_bin)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
