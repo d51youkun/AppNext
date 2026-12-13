@@ -478,15 +478,12 @@ def step_builtin_stikdebug(tree):
         }
     }
 
-    // AppNext2 only: the built-in StikDebug takes the place the
-    // built-in store has in the primary container. Primary and
-    // AppNext3 never select it.
+    // Built-in StikDebug (primary + AppNext2; AppNext3 archives
+    // strip the framework, so stikDebugExist gates it there).
+    // User instruction 2026-12-13: 「AppNext本体にもいれて。」
     if([selectedApp isEqualToString:@"builtinStikDebug"] && stikDebugExist) {
-        NSString *hostScheme = isLiveProcess ? [lcUserDefaults stringForKey:@"hostUrlScheme"] : lcAppUrlScheme;
-        if([hostScheme isEqualToString:@"appnext2"] || [hostScheme isEqualToString:@"livecontainer2"]) {
-            isSideStore = true;
-            isBuiltinStikDebug = true;
-        }
+        isSideStore = true;
+        isBuiltinStikDebug = true;
     }""", 1),
     ], 'builtin stikdebug bootstrap')
 
@@ -637,21 +634,25 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
         }
     }
 
-    // AppNext2 built-in StikDebug: available only in the second
-    // container, where it takes the built-in store's slot.
+    // Built-in StikDebug: primary container and AppNext2 (the
+    // framework is stripped from AppNext3 archives, so existence
+    // is the gate). User instruction 2026-12-13:
+    // 「AppNext本体にもいれて。」
     static var builtinStikDebugAvailable: Bool {
-        guard UserDefaults.stikDebugExist() else {
-            return false
-        }
-        let scheme = LCUtils.appUrlScheme()?.lowercased()
-        return scheme == "appnext2" || scheme == "livecontainer2"
+        return UserDefaults.stikDebugExist()
     }
 
     static func openStikDebug(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
         let stikDebugApp = LCAppModel(appInfo: BuiltInStikDebugAppInfo.shared, delegate: delegate)
 
         Task {
-            try await stikDebugApp.runApp(bundleIdOverride: "builtinStikDebug", urlStr: urlStr)
+            // Always launch in multitask (LiveProcess) mode: a
+            // non-multitask guest launch replaces the host process
+            // (launchToGuestApp), which looks like AppNext
+            // reopening itself. Multitask keeps the host alive.
+            // User instruction 2026-12-13: 「StikDebugはAppNext
+            // 内蔵にするとAppNext開き直しになるからそこ対策」
+            try await stikDebugApp.runApp(multitask: true, bundleIdOverride: "builtinStikDebug", urlStr: urlStr)
         }
     }""", 1),
         # JIT enabler: no shared StikDebug guest installed, but
@@ -661,15 +662,16 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                     return false
                 }""",
          """                guard let appToLaunch else {
-                    // AppNext2 has StikDebug built in (the slot the
-                    // built-in store has in the primary container).
-                    if let appNext2URL = URL(string: "appnext2://open-url?url=\\(encodedStr)"),
-                       UIApplication.shared.canOpenURL(appNext2URL) {
-                        onServerMessage?("JITの取得はAppNext2の内蔵StikDebugで続行されます。")
-                        await UIApplication.shared.open(appNext2URL)
+                    // Built-in StikDebug in this container: open it
+                    // directly (multitask) instead of round-tripping
+                    // through another container's URL scheme, which
+                    // reopened AppNext. User instruction 2026-12-13.
+                    if LCUtils.builtinStikDebugAvailable {
+                        onServerMessage?("JITの取得は内蔵StikDebugで続行されます。")
+                        LCUtils.openStikDebug(urlStr: launchURLStr)
                         return false
                     }
-                    onServerMessage?("StikDebugがAppNextにインストールされていません。AppNext2をインストールすると内蔵StikDebugが使えます。")
+                    onServerMessage?("StikDebugがAppNextにインストールされていません。")
                     return false
                 }""", 1),
     ], 'builtin stikdebug open/jit fallback')
@@ -707,7 +709,7 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                                 .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
 
                         }
-                        .accessibilityLabel("AppNext2内蔵StikDebug")
+                        .accessibilityLabel("内蔵StikDebug")
                     } else {""", 1),
         ("""        if appFound == nil && bundleId == "builtinSideStore" {
             appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
@@ -753,7 +755,27 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                 return
             }""", 1),
     ], 'builtin stikdebug app list')
-    log('  builtin stikdebug: AppNext2 toolbar/deep-link/JIT routing')
+    # Primary container: AppNextStore keeps the top-left slot and
+    # built-in StikDebug sits next to it as a second leading item.
+    replace_in_file(applist, [
+        ("""                ToolbarItem(placement: .topBarTrailing) {
+                    Button("lc.appList.openLink".loc, systemImage: "link", action: {""",
+         """                ToolbarItem(placement: .topBarLeading) {
+                    if(UserDefaults.sideStoreExist() && LCUtils.builtinStikDebugAvailable) {
+                        Button {
+                            LCUtils.openStikDebug(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
+                        }
+                        .accessibilityLabel("内蔵StikDebug")
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("lc.appList.openLink".loc, systemImage: "link", action: {""", 1),
+    ], 'builtin stikdebug primary toolbar')
+    log('  builtin stikdebug: primary+AppNext2 toolbar/deep-link/JIT routing')
 
 
 def step_hostsign(tree, hostsign_dir):
@@ -794,10 +816,16 @@ def step_hostsign(tree, hostsign_dir):
                         Text("署名・インストール")
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    Button {
+                        LCUtils.openStikDebug()
+                    } label: {
+                        Text("内蔵StikDebugを開く")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 } header: {
                     Text("AppNext")
                 } footer: {
-                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。")
+                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。内蔵StikDebugはマルチタスクで開くため、AppNextは開き直しになりません。アプリはiOSのネイティブマルチタスク（Split View／Slide Over／ステージマネージャ）で使えます。")
                         .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
@@ -1231,6 +1259,84 @@ def step_version(tree, version):
     open(pbx, 'w', encoding='utf-8').write(text)
     log(f'  version {version} written ({n1} marketing, {n2} project)')
 
+def step_native_multitask(tree):
+    """iOS native multitasking (user instruction 2026-12-13).
+
+    「iOSのネイティブマルチタスクに対応(APpNext内のアプリを
+    マルチタスクで使える。)」
+
+    The host already declares UIApplicationSupportsMultipleScenes
+    and has no UIRequiresFullScreen, so Split View / Slide Over /
+    Stage Manager can place it -- but LCTabView.closeDuplicatedWindow
+    destroyed every second Main scene, which defeated native
+    multi-window use. Allow multiple Main windows instead.
+
+    Guest apps: the existing LiveProcess multitask already has a
+    native-window mode (MultitaskMode.nativeWindow, each guest in
+    its own iOS window scene), but it defaulted to virtualWindow
+    and guests defaulted to non-multitask launch (which replaces
+    the host process). Seed once: nativeWindow mode +
+    launch-in-multitask by default. The user can change both back
+    in Settings > マルチタスク; the seed runs only once.
+
+    Wall: a guest still runs inside LiveProcess/host scenes, not
+    as its own installed app, so iOS treats windows as AppNext
+    windows (dock/app-switcher identity is AppNext's), and
+    classic-mode / non-shared guests may still need the old
+    single-process launch.
+    """
+    tabview = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                           'LCTabView.swift')
+    replace_in_file(tabview, [
+        ("""    func closeDuplicatedWindow() {
+        if let session = sceneDelegate.window?.windowScene?.session, DataManager.shared.model.mainWindowOpened {
+            UIApplication.shared.requestSceneSessionDestruction(session, options: nil) { e in
+                print(e)
+            }
+        } else {
+            shouldToggleMainWindowOpen = true
+        }
+        DataManager.shared.model.mainWindowOpened = true
+    }""",
+         """    func closeDuplicatedWindow() {
+        // AppNext: iOS native multitasking (Split View / Slide
+        // Over / Stage Manager) -- allow multiple Main windows
+        // instead of destroying the second scene.
+        shouldToggleMainWindowOpen = true
+        DataManager.shared.model.mainWindowOpened = true
+    }""", 1),
+        ('        .downloadAlert(helper: downloadHelper)',
+         '        .downloadAlert(helper: downloadHelper)\n'
+         '        .task { AppNextNativeMultitaskSeed.runOnce() }',
+         1),
+    ], 'native multitask tabview')
+    # Seed helper appended to Shared.swift (same module).
+    shared = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                          'Shared.swift')
+    text = open(shared, encoding='utf-8').read()
+    if 'AppNextNativeMultitaskSeed' in text:
+        fail('AppNextNativeMultitaskSeed already present; drift?')
+    text += """
+
+// AppNext iOS native multitasking seed (2026-12-13): native-window
+// multitask mode + launch guests in multitask by default, once.
+// Settings > マルチタスク can change both afterwards.
+enum AppNextNativeMultitaskSeed {
+    static func runOnce() {
+        let marker = "AppNextNativeMultitaskSeedVersion"
+        guard UserDefaults.standard.integer(forKey: marker) < 1 else {
+            return
+        }
+        UserDefaults.standard.set(1, forKey: marker)
+        // MultitaskMode.nativeWindow == 1 (app-group defaults).
+        LCUtils.appGroupUserDefault.set(1, forKey: "LCMultitaskMode")
+        UserDefaults.standard.set(true, forKey: "LCLaunchInMultitaskMode")
+    }
+}
+"""
+    open(shared, 'w', encoding='utf-8').write(text)
+    log('  native multitask: multiple Main windows + native-window seed')
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -1247,6 +1353,7 @@ def main():
     step_patch(args.tree, args.patch)
     step_multi_container(args.tree)
     step_builtin_stikdebug(args.tree)
+    step_native_multitask(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
