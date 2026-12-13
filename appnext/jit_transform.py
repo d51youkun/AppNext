@@ -415,22 +415,24 @@ def patch_jit_launch_modal(text, fail):
         text,
         "        guard let result = await jitAlert.open(), result else {",
         """        if LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType") == 7 {
-            Task {
-                for _ in 0..<240 {
-                    let ready = await MainActor.run {
-                        AppNextJITCoordinator.shared.sessionEnabled
-                            || (AppNextJITCoordinator.shared.running
-                                && AppNextJITCoordinator.isDebugged)
-                    }
-                    if ready {
-                        await MainActor.run {
-                            jitAlert.close(result: true)
-                        }
-                        return
-                    }
-                    try? await Task.sleep(
-                        nanoseconds: 500_000_000)
+            // No JIT menu in between (2026-12-13 user direction:
+            // the script-choice/JIT modal flashed for ~1s and the
+            // app opened before anything could be chosen). Wait
+            // for the built-in helper to attach with the extracted
+            // script, then launch directly. Only if that never
+            // becomes ready do we fall through to the manual modal,
+            // which then stays open for a real choice.
+            for _ in 0..<360 {
+                let ready = await MainActor.run {
+                    AppNextJITCoordinator.shared.sessionEnabled
+                        || (AppNextJITCoordinator.shared.running
+                            && AppNextJITCoordinator.isDebugged)
                 }
+                if ready {
+                    LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
         guard let result = await jitAlert.open(), result else {""",
