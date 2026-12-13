@@ -524,10 +524,10 @@ def main():
     # 1.4.11: visible StikDebug toolbar, store classic launch,
     # multitask seed v2, substrate rewrite/copy traces.
     check('1411 toolbar/store/seed traces',
-          b'AppNextStikDebugToolbarVisible' in swiftui
-          and b'AppNextBuiltinStoreClassicLaunch' in swiftui
+          b'AppNextBuiltinStoreClassicLaunch' in swiftui
           and b'AppNextNativeMultitaskSeedV2' in swiftui
-          and b'ladybug.fill' in swiftui)
+          and ('内蔵StikDebug'.encode() in swiftui
+               or '内蔵StikDebug'.encode('utf-16-le') in swiftui))
     check('1411 substrate rewrite traces',
           b'AppNextSubstrateRewrite' in shared_bin
           and b'AppNextSubstrateGuestCopy' in swiftui
