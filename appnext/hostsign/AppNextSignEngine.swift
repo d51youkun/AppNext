@@ -91,13 +91,17 @@ final class AppNextSignEngine: ObservableObject {
 
     private var account: ALTAccount?
     private var session: ALTAppleAPISession?
+    /// Xcode token the cached session was built from, so a fresh
+    /// AppNextStore sign-in (new token) replaces a stale session
+    /// instead of the expired one being reused forever.
+    private var sessionToken: String?
     private var team: ALTTeam?
     private var certificate: ALTCertificate?
     private var twoFactorContinuation: ((String?) -> Void)?
     private var minimuxerStarted = false
 
     private let keychainService = "com.kdt.livecontainer.appnextsign"
-    private let anisetteServer = "https://ani.sidestore.io"
+    private let anisetteServer = "https://new.ani.sidestore.io"
     private let xcodeVersion = "26.0 (26A242)"
 
     private init() {
@@ -305,11 +309,43 @@ final class AppNextSignEngine: ObservableObject {
         }
     }
 
+    /// Map Apple's raw auth failures to guidance. An expired
+    /// session answers "Your session has expired. Please log in.
+    /// (-1)"; a re-login against a stuck ADI session gets a raw
+    /// 503 HTML page. Neither is shown verbatim any more.
+    static func friendlyAuthError(_ error: Error) -> String {
+        let text = error.localizedDescription
+        let lower = text.lowercased()
+        if lower.contains("session has expired") {
+            return "セッションが切れました。AppNextStoreでApple IDに再サインインしてください（証明書はそのまま使われます）"
+        }
+        if lower.contains("503 service")
+            || lower.contains("unparseable format")
+            || lower.contains("<html") {
+            return "Appleのサインインサーバーが応答を返しませんでした（503）。少し待ってから、AppNextStoreでもう一度だけサインインを試してください"
+        }
+        return text
+    }
+
+    /// Drop the cached portal session after an auth failure so the
+    /// next attempt re-reads AppNextStore's stored credentials
+    /// instead of reusing the expired session forever. Stored
+    /// login info and the certificate are not touched.
+    private func invalidateSessionIfAuthFailure(_ error: Error) {
+        let lower = error.localizedDescription.lowercased()
+        if lower.contains("session has expired")
+            || lower.contains("503 service")
+            || lower.contains("unparseable format") {
+            session = nil
+            sessionToken = nil
+            team = nil
+        }
+    }
+
     /// Rebuild the developer-portal session from the credentials
     /// SideStore stored on login (adsid + Xcode token), so host-side
     /// install/refresh work after a SideStore-only login.
     private func ensureSideStoreSession() async throws {
-        if session != nil, team != nil { return }
         syncSideStoreCertificate()
         guard let emailData = sideStoreKeychainRead("appleIDEmailAddress"),
               let email = String(data: emailData, encoding: .utf8),
@@ -318,9 +354,15 @@ final class AppNextSignEngine: ObservableObject {
               let tokenData = sideStoreKeychainRead("appleIDXcodeToken"),
               let token = String(data: tokenData, encoding: .utf8),
               !email.isEmpty, !adsid.isEmpty, !token.isEmpty else {
+            // A host-side login session, if one exists, still works.
+            if session != nil, team != nil { return }
             throw AppNextSignError.message(
                 "AppNextStoreでApple IDにログインしてください。ログインすると証明書が抽出され、本体側の署名・リフレッシュにも使えます")
         }
+        // Reuse the cached session only while AppNextStore still
+        // holds the same token; after a re-sign-in the token
+        // changes and the stale (expired) session must go.
+        if session != nil, team != nil, sessionToken == token { return }
         let anisette = try await fetchAnisetteData()
         let account = ALTAccount()
         account.appleID = email
@@ -328,19 +370,26 @@ final class AppNextSignEngine: ObservableObject {
         let session = ALTAppleAPISession(dsid: adsid, authToken: token,
                                          anisetteData: anisette,
                                          xcodeVersion: xcodeVersion)
-        let teams: [ALTTeam] = try await withCheckedThrowingContinuation { continuation in
-            ALTAppleAPI.shared.fetchTeams(for: account, session: session) { teams, error in
-                if let teams, !teams.isEmpty {
-                    continuation.resume(returning: teams)
-                } else {
-                    continuation.resume(throwing: error ?? AppNextSignError.message(
-                        "チームを取得できませんでした。AppNextStoreで再度ログインしてください"))
+        let teams: [ALTTeam]
+        do {
+            teams = try await withCheckedThrowingContinuation { continuation in
+                ALTAppleAPI.shared.fetchTeams(for: account, session: session) { teams, error in
+                    if let teams, !teams.isEmpty {
+                        continuation.resume(returning: teams)
+                    } else {
+                        continuation.resume(throwing: error ?? AppNextSignError.message(
+                            "チームを取得できませんでした。AppNextStoreで再度ログインしてください"))
+                    }
                 }
             }
+        } catch {
+            invalidateSessionIfAuthFailure(error)
+            throw AppNextSignError.message(Self.friendlyAuthError(error))
         }
         let chosen = teams.first(where: { $0.type == .free }) ?? teams[0]
         self.account = account
         self.session = session
+        sessionToken = token
         team = chosen
         appleID = email
         teamDescription = "\(chosen.name) (\(chosen.identifier))"
@@ -422,7 +471,7 @@ final class AppNextSignEngine: ObservableObject {
             log("証明書の取り出しが完了しました")
         } catch {
             lastLoginFailureAt = Date()
-            log("失敗: \(error.localizedDescription)")
+            invalidateSessionIfAuthFailure(error); log("失敗: \(Self.friendlyAuthError(error))")
             promptCertImportIfNeeded(error)
         }
     }
@@ -1128,7 +1177,7 @@ final class AppNextSignEngine: ObservableObject {
             minimuxerStarted = false
             log("ペアリングファイルを配置しました: \(name)（本体・内蔵ストア共通）")
         } catch {
-            log("失敗: \(error.localizedDescription)")
+            invalidateSessionIfAuthFailure(error); log("失敗: \(Self.friendlyAuthError(error))")
         }
         refreshPairingDescription()
     }
@@ -1147,7 +1196,7 @@ final class AppNextSignEngine: ObservableObject {
             refreshPairingDescription()
             return dest
         } catch {
-            log("失敗: \(error.localizedDescription)")
+            invalidateSessionIfAuthFailure(error); log("失敗: \(Self.friendlyAuthError(error))")
             return nil
         }
     }
@@ -1281,7 +1330,7 @@ final class AppNextSignEngine: ObservableObject {
             try await signAndInstall(originalIPA: cachedURL, cachedName: cachedName)
         } catch {
             setProgress(0, "")
-            log("失敗: \(error.localizedDescription)")
+            invalidateSessionIfAuthFailure(error); log("失敗: \(Self.friendlyAuthError(error))")
             promptCertImportIfNeeded(error)
         }
     }
@@ -1321,7 +1370,7 @@ final class AppNextSignEngine: ObservableObject {
             try await signAndInstall(originalIPA: cachedURL, cachedName: cachedName)
         } catch {
             setProgress(0, "")
-            log("失敗: \(error.localizedDescription)")
+            invalidateSessionIfAuthFailure(error); log("失敗: \(Self.friendlyAuthError(error))")
             promptCertImportIfNeeded(error)
         }
     }
@@ -1339,7 +1388,7 @@ final class AppNextSignEngine: ObservableObject {
             try await signAndInstall(originalIPA: cachedURL, cachedName: app.cachedIPAFileName)
         } catch {
             setProgress(0, "")
-            log("失敗: \(error.localizedDescription)")
+            invalidateSessionIfAuthFailure(error); log("失敗: \(Self.friendlyAuthError(error))")
             promptCertImportIfNeeded(error)
         }
     }
@@ -1422,9 +1471,10 @@ final class AppNextSignEngine: ObservableObject {
         //    certificate SideStore extracted and rebuild the portal
         //    session from its stored credentials.
         syncSideStoreCertificate()
-        if session == nil || team == nil {
-            try await ensureSideStoreSession()
-        }
+        // Always re-check: ensureSideStoreSession reuses the cache
+        // only while the stored token is unchanged, so a fresh
+        // AppNextStore sign-in replaces an expired session.
+        try await ensureSideStoreSession()
         if certificate == nil {
             await adoptImportedCertificateIfPossible()
         }
