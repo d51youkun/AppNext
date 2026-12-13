@@ -458,12 +458,18 @@ def main():
     # binary (immediate-encoded, no __cstring trace); the long
     # framework path + accessibility label are the reliable traces
     # there, the ObjC bootstrap string traces in the host binary.
+    # LCBootstrap.m compiles into LiveContainerShared.framework,
+    # not the host executable.
+    shared_bin = (blob('Frameworks/LiveContainerShared.framework/'
+                       'LiveContainerShared')
+                  if exists('Frameworks/LiveContainerShared.framework/'
+                            'LiveContainerShared') else b'')
     check('builtin stikdebug trace',
           b'StikDebugApp.framework' in swiftui
           and ('AppNext2内蔵StikDebug'.encode() in swiftui
                or 'AppNext2内蔵StikDebug'.encode('utf-16-le') in swiftui)
-          and b'builtinStikDebug' in host_bin
-          and b'StikDebugApp.framework' in host_bin)
+          and b'builtinStikDebug' in shared_bin
+          and b'StikDebugApp.framework' in shared_bin)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
