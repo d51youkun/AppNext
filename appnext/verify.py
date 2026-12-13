@@ -523,8 +523,8 @@ def main():
     # (extensions cannot use mic/camera/CallKit).
     check('voip guest classic launch trace',
           b'AppNextVoIPGuestClassicLaunch' in swiftui
-          and ('マイク／カメラ許可'.encode() in swiftui
-               or 'マイク／カメラ許可'.encode('utf-16-le') in swiftui))
+          and ('権限（マイク'.encode() in swiftui
+               or '権限（マイク'.encode('utf-16-le') in swiftui))
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
