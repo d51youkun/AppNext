@@ -499,6 +499,11 @@ def main():
     # their home folder; nil bookmarks are skipped with this trace.
     check('multitask bookmark crash fix trace',
           b'AppNextMultitaskBookmarkSkipped' in swiftui)
+    # 1.4.7 self-attach guard: primary routes StikDebug to
+    # AppNext2's built-in copy instead of attaching to itself.
+    check('stikdebug self-attach guard trace',
+          b'AppNextSelfAttachGuard' in swiftui
+          and b'livecontainer-launch' in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
