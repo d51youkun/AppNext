@@ -1289,6 +1289,16 @@ def step_tcc_usage_descriptions(tree):
         'NSHealthUpdateUsageDescription': generic,
         'NSHomeKitUsageDescription': generic,
         'NSSiriUsageDescription': generic,
+        'NSAlarmKitUsageDescription': generic,
+        'NSBluetoothPeripheralUsageDescription': generic,
+        'NSFallDetectionUsageDescription': generic,
+        'NSGKFriendListUsageDescription': generic,
+        'NSHealthClinicalHealthRecordsShareUsageDescription': generic,
+        'NSIdentityUsageDescription': generic,
+        'NSLocationUsageDescription': generic,
+        'NSNearbyInteractionUsageDescription': generic,
+        'NSNearbyInteractionAllowOnceUsageDescription': generic,
+        'NSSensorKitUsageDescription': generic,
     }
     lp = os.path.join(tree, 'LiveProcess', 'Info.plist')
     text = open(lp, encoding='utf-8').read()
