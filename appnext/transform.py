@@ -643,6 +643,53 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
     }
 
     static func openStikDebug(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
+        // AppNextSelfAttachGuard (1.4.7): in the primary container
+        // the built-in StikDebug runs in a LiveProcess scene hosted
+        // by this very process. Tapping "AppNext" inside it attaches
+        // the debugger to the host process itself; the universal
+        // script then waits for a brk answer from an idle host while
+        // the host scene that presents StikDebug is stopped/hidden,
+        // leaving a black screen with no way back (device report
+        // 2026-12-13). Route to AppNext2's built-in StikDebug when
+        // that container is installed -- attaching to the primary
+        // from another container is the proven path -- and only
+        // open the embedded copy here when there is no AppNext2
+        // (still useful for AppNext2/3 targets and script setup;
+        // self-JIT then goes through the built-in JIT enabler).
+        if UserDefaults.sideStoreExist() {
+            for scheme in ["appnext2", "livecontainer2"] {
+                guard let probe = URL(string: "\(scheme)://"),
+                      UIApplication.shared.canOpenURL(probe) else {
+                    continue
+                }
+                var components = URLComponents()
+                components.scheme = scheme
+                components.host = "livecontainer-launch"
+                var queryItems = [URLQueryItem(name: "bundle-name",
+                                               value: "builtinStikDebug")]
+                if let urlStr, !urlStr.isEmpty {
+                    queryItems.append(URLQueryItem(
+                        name: "open-url",
+                        value: Data(urlStr.utf8).base64EncodedString()))
+                }
+                components.queryItems = queryItems
+                guard let launchURL = components.url else {
+                    continue
+                }
+                print("AppNextSelfAttachGuard routing StikDebug to \(scheme)")
+                UIApplication.shared.open(launchURL, options: [:]) { success in
+                    if !success {
+                        LCUtils.openEmbeddedStikDebug(delegate: delegate,
+                                                      urlStr: urlStr)
+                    }
+                }
+                return
+            }
+        }
+        openEmbeddedStikDebug(delegate: delegate, urlStr: urlStr)
+    }
+
+    static func openEmbeddedStikDebug(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
         let stikDebugApp = LCAppModel(appInfo: BuiltInStikDebugAppInfo.shared, delegate: delegate)
 
         Task {
@@ -825,7 +872,7 @@ def step_hostsign(tree, hostsign_dir):
                 } header: {
                     Text("AppNext")
                 } footer: {
-                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。内蔵StikDebugはマルチタスクで開くため、AppNextは開き直しになりません。アプリはiOSのネイティブマルチタスク（Split View／Slide Over／ステージマネージャ）で使えます。")
+                    Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。内蔵StikDebugは、本体自身へのアタッチで画面が黒くなるのを避けるため、AppNext2がある場合はAppNext2側の内蔵StikDebugを開きます（本体へのJITはそちらか「JIT有効化」の内蔵JITで付けてください）。AppNext2が無い場合に本体の内蔵StikDebugで「AppNext」自身を選ぶと黒画面になるため選ばないでください。アプリはiOSのネイティブマルチタスク（Split View／Slide Over／ステージマネージャ）で使えます。")
                         .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
