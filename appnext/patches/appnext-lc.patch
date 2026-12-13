@@ -209,16 +209,50 @@ index 8541a3a..86d93bc 100644
      return LCSharedUtils.appGroupID;
  }
  
-@@ -96,11 +100,194 @@ static id SSSceneObserver;
+@@ -96,11 +100,228 @@ static id SSSceneObserver;
  
  @end
  
++// AppNext 1.4.8: auth errors in plain Japanese. When the stored
++// session expires Apple answers refresh with "Your session has
++// expired. Please log in. (-1)", and a re-login attempt against a
++// stuck ADI session / rejected client info gets a raw 503 HTML
++// page that SideStore shows verbatim as "Invalid server response:
++// unparseable format <html>...". Neither tells the user what to
++// do, so map both to guidance. The certificate is untouched.
++static NSString *SSFriendlyAuthError(NSString *text) {
++    if (![text isKindOfClass:NSString.class] || text.length == 0) return text;
++    NSString *lower = text.lowercaseString;
++    if ([lower containsString:@"session has expired"]) {
++        return @"セッションが切れました。設定からApple IDで再サインインしてください（証明書はそのまま使われます）。";
++    }
++    if ([lower containsString:@"503 service"] ||
++        [lower containsString:@"unparseable format"] ||
++        [lower containsString:@"<html"]) {
++        return @"Appleのサインインサーバーが応答を返しませんでした（503）。少し待ってから、もう一度だけサインインを試してください。繰り返す場合はAppNextを完全に終了して開き直してください。";
++    }
++    return text;
++}
++
++@implementation UIAlertController(SideStoreHooksAuthError)
++
+++ (instancetype)hook_alertControllerWithTitle:(NSString *)title
++                                      message:(NSString *)message
++                               preferredStyle:(UIAlertControllerStyle)preferredStyle {
++    return [self hook_alertControllerWithTitle:SSFriendlyAuthError(title)
++                                       message:SSFriendlyAuthError(message)
++                                preferredStyle:preferredStyle];
++}
++
++@end
++
 +// AppNext 1.3.0: rebrand display strings at the localization layer.
 +// The builtin store keeps its SideStore name; only the container
 +// name becomes AppNext and AltStore mentions become SideStore.
 +// URLs are left untouched.
 +static NSString *SSRebrandDisplayString(NSString *text) {
 +    if (![text isKindOfClass:NSString.class] || text.length == 0) return text;
++    text = SSFriendlyAuthError(text);
 +    // AppNext 1.3.1: the store's top-left title reads AppNextStore.
 +    // Only a whole-string match (a title), never mentions in prose.
 +    if ([text isEqualToString:@"SideStore"] ||
@@ -414,7 +448,7 @@ index 8541a3a..86d93bc 100644
  
      UILabel* versionLabel = [UILabel new];
      versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-@@ -196,13 +383,832 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
+@@ -196,13 +383,848 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
  }
  
  
@@ -1167,11 +1201,26 @@ index 8541a3a..86d93bc 100644
 +// client-info overrides synced from that server (the 10.12.6 form
 +// both ani.sidestore.io and new.ani.sidestore.io return from
 +// /v3/client_info), auto-rotation off, and a one-time adi.pb reset
-+// keeping the headers. Seed exactly that, once, before SideStore
-+// reads its defaults; afterwards the user's own settings win.
++// keeping the headers. Seed exactly that before SideStore reads
++// its defaults.
++//
++// AppNext 1.4.8: the seed was one-time (marker >= 1), so when the
++// stored session expired a day later and re-login hit the raw
++// Apple 503 again, nothing re-applied the known-good settings or
++// reset the re-stuck adi.pb. Re-seed once more (marker 2, with an
++// adi.pb reset; the session is already expired at that point and
++// the certificate slots stay untouched), and afterwards repair
++// drift on every launch: on-device anisette back on, or a client
++// info Apple rejects (Xcode token / current-macOS form), reapplies
++// the seed instead of failing sign-in the same way again.
 +static void SSSeedAnisetteLoginFix(void) {
 +    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-+    if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 1) return;
++    NSString *clientInfo = [defaults stringForKey:@"customAnisetteClientInfo"];
++    BOOL drifted = [defaults boolForKey:@"useOnDeviceAnisette"] ||
++        [clientInfo containsString:@"com.apple.dt.Xcode"] ||
++        [clientInfo containsString:@"<macOS;"];
++    if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 2 &&
++        !drifted) return;
 +    [defaults setBool:NO forKey:@"useOnDeviceAnisette"];
 +    [defaults setBool:YES forKey:@"disableAnisetteRotation"];
 +    [defaults setObject:@"https://new.ani.sidestore.io"
@@ -1185,7 +1234,7 @@ index 8541a3a..86d93bc 100644
 +    // sign-in provisions fresh against the remote server. The
 +    // signing certificate slots are not touched.
 +    SSKeychainWrite(@"adiPb", nil);
-+    [defaults setInteger:1 forKey:@"AppNextAnisetteSeedVersion"];
++    [defaults setInteger:2 forKey:@"AppNextAnisetteSeedVersion"];
 +    [defaults synchronize];
 +    NSLog(@"[AppNext] anisette login settings seeded "
 +          @"(remote new.ani.sidestore.io, adi.pb reset)");
@@ -1244,6 +1293,7 @@ index 8541a3a..86d93bc 100644
 +    swizzle(UINavigationItem.class, @selector(setTitle:), @selector(hook_setTitle:));
 +    swizzle(NSCollectionLayoutItem.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
 +    swizzle(NSCollectionLayoutSection.class, @selector(setContentInsets:), @selector(hook_setContentInsets:));
++    swizzleClassMethod(UIAlertController.class, @selector(alertControllerWithTitle:message:preferredStyle:), @selector(hook_alertControllerWithTitle:message:preferredStyle:));
      
      // replace altStoreSourceURL
      Method altStoreSourceURLMethod = class_getClassMethod(PrivClass(Source), @selector(altStoreSourceURL));
