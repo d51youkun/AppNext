@@ -1105,8 +1105,8 @@ def step_display_names(tree):
           ('Text("SideStore")', 'Text("AppNextStore")', 1)]),
         (os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
                       'LCContainer.swift'),
-         [('LCContainer(folderName: "", name: "SideStore"',
-           'LCContainer(folderName: "", name: "AppNextStore"', 1)]),
+         [('LCContainer(folderName: "builtinSideStore", name: "SideStore"',
+           'LCContainer(folderName: "builtinSideStore", name: "AppNextStore"', 1)]),
         (os.path.join(tree, 'ShareExtension',
                       'ShareExtensionViewModel.swift'),
          [('name: "SideStore",', 'name: "AppNextStore",', 1),
@@ -1962,6 +1962,204 @@ def step_1411_fixes(tree):
     log('  1411: toolbar/store/multitask-seed/substrate fixes')
 
 
+def step_1412_fixes(tree):
+    """1.4.12 fixes (2026-12-13 device reports on 1.4.11):
+    - AppNext2 built-in StikDebug tap crashes with
+      -[__NSPlaceholderDictionary initWithObjects:forKeys:count:]
+      attempt to insert nil object from objects[2] in
+      AppSceneViewController init (selectedContainer).
+    - Built-in store and normal guests (YouTube Music etc.)
+      launch to a black screen; black windows pile up in the
+      app switcher.
+
+    Root cause chain: built-in guests' LCContainer folderName
+    was "" and LCAppModel often had no selected container for
+    them (default folder never matches ""), so selectedContainer
+    was nil/empty all the way into launchMultitaskGuestApp ->
+    DecoratedAppSceneViewController -> AppSceneViewController
+    (dictionary nil crash on hosts without the 1.4.6 guard,
+    e.g. an AppNext2 generated earlier), MultitaskManager
+    registered the empty container, and the container-lock
+    lookup for "" could match a stale multitask lock and
+    reroute the launch back to the same container, leaving a
+    black scene/window. Normal guests hit the same stale-lock /
+    multitasking reroute paths.
+
+    Fix at the source: built-in containers get stable non-empty
+    IDs, runApp always selects a container and never writes an
+    empty selectedContainer, multitask launch normalizes
+    bundleId/dataUUID (error instead of black screen when the
+    bundle is unknown), container-lock helpers ignore nil/empty
+    folder names and purge the legacy "" lock, bootstrap never
+    reroutes built-in guests through the container lock, and
+    seed v3 forces virtual-window + classic (non-multitask)
+    default launch once more so the normal launch path is the
+    reliable default again.
+    """
+    # Built-in container IDs: stable and non-empty.
+    container = os.path.join(tree, 'LiveContainerSwiftUI',
+                             'Models', 'LCContainer.swift')
+    replace_in_file(container, [
+        ('let container = LCContainer(folderName: "", name: "SideStore", isShared: false)',
+         'let container = LCContainer(folderName: "builtinSideStore", name: "SideStore", isShared: false) // AppNextBuiltinContainerID', 1),
+    ], '1412 builtin store container id')
+    # StikDebug container is added by step_builtin_stikdebug with
+    # folderName ""; rewrite that anchor in this file's source is
+    # not possible at runtime, so patch the generated Swift here
+    # (step order: builtin_stikdebug runs before this step).
+    replace_in_file(container, [
+        ('let container = LCContainer(folderName: "", name: "StikDebug", isShared: false)',
+         'let container = LCContainer(folderName: "builtinStikDebug", name: "StikDebug", isShared: false) // AppNextBuiltinContainerID', 1),
+    ], '1412 builtin stikdebug container id')
+
+    # runApp: always select a container; never persist empty
+    # selectedContainer.
+    model = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
+                         'LCAppModel.swift')
+    replace_in_file(model, [
+        ("""        if let containerFolderName {
+            uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
+        }""",
+         """        if let containerFolderName {
+            uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
+        }
+        // AppNextBuiltinContainerID: built-in guests used to end
+        // up with no selected container (nil selectedContainer
+        // crashed multitask launch / black-screened classic
+        // launch). Always fall back to the first container.
+        if uiSelectedContainer == nil {
+            uiSelectedContainer = uiContainers.first
+        }
+        print("AppNextBuiltinContainerID runApp selected=\(uiSelectedContainer?.folderName ?? "nil")")""", 1),
+        ('        UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")',
+         """        let selectedFolder = uiSelectedContainer?.folderName
+        UserDefaults.standard.set((selectedFolder?.isEmpty == false ? selectedFolder : bundleIdOverride) ?? appInfo.relativeBundlePath, forKey: "selectedContainer")""", 1),
+    ], '1412 runapp container selection')
+
+    # Multitask launch: normalize IDs, fail loudly not black.
+    lcutils_m = os.path.join(tree, 'LiveContainerSwiftUI',
+                             'Utilities', 'LCUtils.m')
+    replace_in_file(lcutils_m, [
+        ("""    NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
+    NSString* bundleId = [lcUserDefaults stringForKey:@"selected"];
+    NSString* dataUUID = [lcUserDefaults stringForKey:@"selectedContainer"];""",
+         """    NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
+    NSString* bundleId = [lcUserDefaults stringForKey:@"selected"];
+    NSString* dataUUID = [lcUserDefaults stringForKey:@"selectedContainer"];
+    // AppNextBuiltinContainerID: nil/empty dataUUID inserted
+    // into the userInfo dictionary crashed AppSceneViewController
+    // (objects[2]) and empty IDs matched stale container locks,
+    // leaving black windows. Normalize here at the source.
+    if(bundleId.length == 0) {
+        NSError *error = [NSError errorWithDomain:displayName ?: @"AppNext" code:3 userInfo:@{NSLocalizedDescriptionKey: @"起動するアプリが特定できませんでした。AppNextを再起動してからもう一度試してください。"}];
+        if (completionHandler) completionHandler(nil, error);
+        return;
+    }
+    if(dataUUID.length == 0) {
+        dataUUID = bundleId;
+        NSLog(@"AppNextBuiltinContainerID multitask dataUUID fallback %@", dataUUID);
+    }""", 1),
+    ], '1412 multitask launch normalize')
+
+    # AppSceneViewController: normalize at init too (defense in
+    # depth for regenerated containers / deep links).
+    scene = os.path.join(tree, 'LiveContainerSwiftUI',
+                         'MultitaskSupport',
+                         'AppSceneViewController.m')
+    replace_in_file(scene, [
+        ("""    self.delegate = delegate;
+    self.dataUUID = dataUUID;
+    self.bundleId = bundleId;""",
+         """    self.delegate = delegate;
+    // AppNextBuiltinContainerID: never carry nil/empty IDs into
+    // the userInfo dictionary, scene persistence identifier, or
+    // multitask registration.
+    self.bundleId = bundleId.length > 0 ? bundleId : @"builtinGuest";
+    self.dataUUID = dataUUID.length > 0 ? dataUUID : self.bundleId;
+    bundleId = self.bundleId;
+    dataUUID = self.dataUUID;""", 1),
+    ], '1412 scene vc normalize')
+
+    # Container lock: ignore nil/empty, purge legacy "" lock.
+    shared_m = os.path.join(tree, 'LiveContainer',
+                            'LCSharedUtils.m')
+    replace_in_file(shared_m, [
+        ("""+ (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName {
+    NSURL* infoPath = [self containerLockPath];""",
+         """+ (NSString*)getContainerUsingLCSchemeWithFolderName:(NSString*)folderName {
+    // AppNextBuiltinContainerID: empty folder names matched a
+    // stale multitask lock for "" and rerouted launches back to
+    // the same container (black screen). Never lock-match them.
+    if(folderName.length == 0) {
+        return nil;
+    }
+    NSURL* infoPath = [self containerLockPath];""", 1),
+        ("""+ (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57 {
+    NSURL* infoPath = [self containerLockPath];""",
+         """+ (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57 {
+    if(folderName.length == 0 || lc.length == 0) {
+        return;
+    }
+    NSURL* infoPath = [self containerLockPath];""", 1),
+        ("""        [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
+        [lcUserDefaults setObject:containerFolderName forKey:@"selectedContainer"];""",
+         """        [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
+        // AppNextBuiltinContainerID: deep links for built-in
+        // guests carry no container-folder-name; setObject:nil
+        // would throw. Fall back to the bundle id.
+        [lcUserDefaults setObject:containerFolderName.length > 0 ? containerFolderName : launchBundleId forKey:@"selectedContainer"];""", 1),
+    ], '1412 container lock guards')
+
+    # Bootstrap: built-in guests never reroute via container lock;
+    # empty selectedContainer is treated as absent.
+    boot = os.path.join(tree, 'LiveContainer', 'LCBootstrap.m')
+    replace_in_file(boot, [
+        ("""    NSString* runningLC = [LCSharedUtils getContainerUsingLCSchemeWithFolderName:selectedContainer];""",
+         """    // AppNextBuiltinContainerID: built-in store/StikDebug must
+    // launch in this container, never reroute through a stale
+    // container lock (black screen, 2026-12-13).
+    NSString* runningLC = isSideStore ? nil : [LCSharedUtils getContainerUsingLCSchemeWithFolderName:selectedContainer];""", 1),
+    ], '1412 bootstrap builtin no reroute')
+
+    # MultitaskManager: never register empty containers (that
+    # made isMultitasking() stick true and blocked classic
+    # launches behind the multitask alert / black windows).
+    manager = os.path.join(tree, 'LiveContainerSwiftUI',
+                           'MultitaskSupport',
+                           'MultitaskManager.swift')
+    replace_in_file(manager, [
+        ("""    @objc class func registerMultitaskContainer(container: String) {
+        usingMultitaskContainers.append(container)
+    }""",
+         """    @objc class func registerMultitaskContainer(container: String) {
+        // AppNextBuiltinContainerID
+        guard !container.isEmpty else { return }
+        if !usingMultitaskContainers.contains(container) {
+            usingMultitaskContainers.append(container)
+        }
+    }""", 1),
+    ], '1412 multitask manager guard')
+
+    # Seed v3: virtual window + classic default, once more.
+    shared = os.path.join(tree, 'LiveContainerSwiftUI',
+                          'Utilities', 'Shared.swift')
+    replace_in_file(shared, [
+        ("""        guard UserDefaults.standard.integer(forKey: marker) < 2 else {
+            return
+        }
+        UserDefaults.standard.set(2, forKey: marker)""",
+         """        guard UserDefaults.standard.integer(forKey: marker) < 3 else {
+            return
+        }
+        UserDefaults.standard.set(3, forKey: marker)
+        // AppNextClassicLaunchSeedV3: normal guests and the
+        // built-in store still black-screened on 1.4.11; make
+        // the reliable classic launch path the default again.
+        print("AppNextClassicLaunchSeedV3")""", 1),
+    ], '1412 classic launch seed v3')
+    log('  1412: builtin container ID / nil-lock / classic seed fixes')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tree', required=True, help='upstream source tree')
@@ -1980,6 +2178,7 @@ def main():
     step_native_multitask(args.tree)
     step_multitask_bookmark_fix(args.tree)
     step_1411_fixes(args.tree)
+    step_1412_fixes(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
