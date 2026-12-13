@@ -28,10 +28,26 @@
 //  launches (multitask guests, builtin-store refresh) into the
 //  guest-extension path and hang them.
 //
-//  Target process: the host itself (getpid). Guest apps running
-//  in-process inherit the debugger attachment; a guest already
-//  running in a multitask LiveProcess is a different PID and is
-//  not covered by this button.
+//  Target process: the host itself (getpid) for in-process guests,
+//  or the multitask guest's LiveProcess PID. Guest apps running
+//  in-process inherit the debugger attachment.
+//
+//  TXM timing (2026-12-13 device video): on TXM hardware the
+//  universal script only completes when the *guest's* JIT allocator
+//  answers the brk #0xf00d protocol (prepare-region calls, then the
+//  detach call). Running the script standalone against the idle
+//  host therefore never finishes: no allocator ever calls in, the
+//  debug connection eventually drops ("send_command:
+//  NotConnected"), and the script spins on signal handling with
+//  null registers. The standalone button below only attaches and
+//  waits; the real completion path is the guest launch flow
+//  (JITEnablerType.AppNextBuiltIn in askForJIT / jitLaunch(withPID:)),
+//  which starts this helper right before the guest starts, with
+//  the guest's own JIT launch script when one is configured
+//  (scriptBase64), exactly like the StikDebug flow it replaces.
+//  CS_DEBUGGED also stays set for the process lifetime once a
+//  debugger has attached, so it alone never proves the script
+//  completed; statusText keeps those states apart.
 //
 
 import Foundation
@@ -60,7 +76,24 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     @Published var fraction: Double?
     @Published var logLines: [String] = []
     @Published var resultText = ""
-    @Published var forceScript = false
+    /// Persisted so the user's choice sticks; default off (TXM
+    /// detection on). Force only bypasses TXM detection; on a TXM
+    /// device the script runs either way, and forcing it on a
+    /// non-TXM device would run a script nobody answers.
+    @Published var forceScript: Bool =
+        UserDefaults.standard.bool(forKey: "AppNextJITForceScript") {
+        didSet {
+            UserDefaults.standard.set(forceScript,
+                                      forKey: "AppNextJITForceScript")
+        }
+    }
+    /// Last enable failure, kept so the status line can say
+    /// "failed, retryable" instead of contradicting the warning
+    /// with a stale CS_DEBUGGED-based "JIT有効" (2026-12-13 video).
+    @Published var lastFailure = ""
+    /// What the running enable is for: standalone attach, an
+    /// in-process guest launch, or a multitask guest PID.
+    private var enablePurpose = ""
     @Published var preflightText = ""
     @Published var vpnProbeText = ""
     /// Live CS_DEBUGGED state, refreshed by polling. The view must
@@ -90,11 +123,54 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     private var statusTimer: Timer?
 
     var statusText: String {
-        if debugged || sessionEnabled {
-            return "✅ JIT有効（デバッガ接続中）"
+        // CS_DEBUGGED remains set after any past attach, so it must
+        // not be presented as "JIT有効" on its own: only a script
+        // that actually ran to completion (sessionEnabled) proves
+        // TXM region preparation happened in this process.
+        if running {
+            return debugged
+                ? "JITデバッガ接続中（ゲストアプリの起動待ち）"
+                : "JIT有効化中…"
         }
-        if running { return "JIT有効化中…" }
+        if sessionEnabled {
+            return "✅ JIT有効（スクリプト完了）"
+        }
+        if !lastFailure.isEmpty {
+            return "⚠️ JIT取得に失敗（再試行できます）"
+        }
+        if debugged {
+            return "デバッガ接続履歴あり（ゲスト起動時に再取得します）"
+        }
         return "JIT未接続"
+    }
+
+    /// Make the built-in helper the guest-launch JIT enabler.
+    /// Seeded once when the user has no working enabler configured
+    /// (SideJITServer default with no address); an explicit other
+    /// choice is never overridden afterwards.
+    func seedBuiltInEnablerIfNeeded() {
+        let defaults = LCUtils.appGroupUserDefault
+        if !UserDefaults.standard.bool(
+            forKey: "AppNextJITEnablerSeededV2") {
+            UserDefaults.standard.set(
+                true, forKey: "AppNextJITEnablerSeededV2")
+            let current = defaults.integer(forKey: "LCJITEnablerType")
+            let address = defaults.string(
+                forKey: "LCSideJITServerAddress") ?? ""
+            if current == 0, address.isEmpty {
+                defaults.set(7, forKey: "LCJITEnablerType")
+            }
+        }
+    }
+
+    var builtInEnablerSelected: Bool {
+        LCUtils.appGroupUserDefault.integer(
+            forKey: "LCJITEnablerType") == 7
+    }
+
+    func selectBuiltInEnabler() {
+        LCUtils.appGroupUserDefault.set(7, forKey: "LCJITEnablerType")
+        refreshPreflight()
     }
 
     func startStatusPolling() {
@@ -119,6 +195,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// previous manual success and only when every precondition
     /// already holds. Any failure leaves the manual button as-is.
     func autoEnableIfNeeded() {
+        seedBuiltInEnablerIfNeeded()
         guard autoEnable, !autoAttempted, !running,
               !sessionEnabled, !Self.isDebugged else { return }
         guard #available(iOS 17.4, *), Self.hasGetTaskAllow,
@@ -317,9 +394,15 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                          + "「署名・インストール」の「ペアリングファイル」"
                          + "から配置してください")
         }
-        lines.append(debugged || sessionEnabled
-            ? "✅ JIT: デバッガ接続中（有効な可能性が高い状態）"
-            : "JIT: 未接続")
+        lines.append(sessionEnabled
+            ? "✅ JIT: スクリプト完了（このプロセスで有効）"
+            : debugged
+                ? "JIT: デバッガ接続履歴あり（完了はゲスト起動時）"
+                : "JIT: 未接続")
+        lines.append(builtInEnablerSelected
+            ? "✅ ゲスト起動時のJIT取得: AppNext内蔵JIT"
+            : "⚠️ ゲスト起動時のJIT取得: 内蔵JIT以外が選択中です。"
+              + "下のボタンで内蔵JITに切り替えられます")
         let tunnels = Self.tunnelInterfaces()
         if tunnels.isEmpty {
             lines.append("⚠️ LocalDevVPN: トンネルを検出できませんでした。"
@@ -379,15 +462,43 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
 
     // MARK: - Launch
 
-    func run(_ command: AppNextJITCommand) {
+    /// Guest-launch entry point (askForJIT / multitask PID path).
+    /// Starts the helper right before the guest starts so the
+    /// script is attached and waiting when the guest's JIT
+    /// allocator calls the brk protocol; the guest's own JIT
+    /// launch script (base64, as stored by LiveContainer) is used
+    /// when configured, otherwise the universal script.
+    func runForGuest(scriptBase64: String?, appName: String?,
+                     targetPID: pid_t? = nil) {
+        seedBuiltInEnablerIfNeeded()
+        if running {
+            // A standalone/auto attach is already waiting for a
+            // guest; that is exactly what this launch needs.
+            return
+        }
+        run(.enable, scriptBase64: scriptBase64,
+            targetPID: targetPID,
+            purpose: appName.map { "ゲスト「\($0)」起動" } ?? "ゲスト起動")
+    }
+
+    func run(_ command: AppNextJITCommand,
+             scriptBase64: String? = nil,
+             targetPID: pid_t? = nil,
+             purpose: String = "") {
         guard !running else { return }
         currentCommand = command
+        enablePurpose = purpose
         refreshPreflight()
         guard #available(iOS 17.4, *) else {
             resultText = "内蔵JITには iOS 17.4 以降が必要です"
             return
         }
-        if command == .enable, !Self.hasGetTaskAllow {
+        // get-task-allow belongs to the target. For the host
+        // itself it is checked here; a multitask guest PID is a
+        // LiveProcess instance signed with the same profile, and
+        // its entitlement cannot be read from here, so the helper
+        // result is authoritative there.
+        if command == .enable, targetPID == nil, !Self.hasGetTaskAllow {
             resultText = "get-task-allow がないためJITを有効化できません。"
                 + "内蔵AppNextStoreでApple IDログインした状態で"
                 + "リフレッシュ／再インストールしてください"
@@ -396,9 +507,12 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         }
         var request: [String: Any] = [
             "command": command.rawValue,
-            "targetPID": NSNumber(value: getpid()),
+            "targetPID": NSNumber(value: targetPID ?? getpid()),
             "forceScript": NSNumber(value: forceScript),
         ]
+        if let scriptBase64, !scriptBase64.isEmpty {
+            request["scriptBase64"] = scriptBase64
+        }
         if command != .reset {
             guard let pairing = Self.remotePairingData() else {
                 resultText = "RemotePairing形式のペアリングファイルが"
@@ -414,6 +528,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                         request: [String: Any]) async {
         running = true
         finished = false
+        lastFailure = ""
         resultText = ""
         logLines = []
         suppressedLogCounts = [:]
@@ -574,18 +689,24 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                 appendLog(message)
             }
         case "loopDetected":
-            // The universal script is spinning on signal handling
-            // without extracting registers (target not answering
-            // the brk protocol). Stop the helper instead of
-            // letting it loop, and turn auto-enable off so the
-            // next launch does not walk into the same state.
-            autoEnable = false
+            // The script is spinning on signal handling without
+            // extracting registers, or the debug connection
+            // dropped (NotConnected): nobody answered the brk
+            // protocol. Stop the helper instead of letting it
+            // loop, but do NOT turn auto-enable off permanently
+            // (2026-12-13 video): the usual cause is timing --
+            // the script ran while no JIT guest was starting --
+            // so the next guest launch can succeed. Guidance
+            // names the concrete next step.
             ext?._kill(9)
             finish(ok: false,
-                   message: "JITスクリプトがシグナル処理を繰り返し、"
-                       + "レジスタを取得できなかったため停止しました。"
-                       + "このアプリはbrkプロトコルに対応していない"
-                       + "可能性があります。自動有効化はオフにしました")
+                   message: "JITスクリプトが応答を得られず停止しました。"
+                       + "TXM搭載機では、ゲストアプリの起動と同時に"
+                       + "スクリプトが動く必要があります。アプリの"
+                       + "設定で「JITで起動」をオンにし、必要なら"
+                       + "JIT起動スクリプト（universal.js等）を"
+                       + "選んでからアプリを起動してください。"
+                       + "自動有効化はそのままです（次回も再試行します）")
         case "result":
             let ok = (event["ok"] as? NSNumber)?.boolValue == true
             if ok {
@@ -637,10 +758,16 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         running = false
         if ok, currentCommand == .enable {
             sessionEnabled = true
+            lastFailure = ""
             debugged = Self.isDebugged
             // First success turns on automatic enable from the
             // next launch (user direction 2026-12-12).
             if !autoEnable { autoEnable = true }
+        } else if !ok, currentCommand == .enable {
+            // Keep the failure visible in the status line; a stale
+            // CS_DEBUGGED must not mask it. Retry stays possible:
+            // autoEnable is left as the user set it.
+            lastFailure = message
         }
         currentCommand = nil
         stageText = ""
@@ -694,7 +821,7 @@ struct AppNextJITSection: View {
                 Button {
                     jit.run(.enable)
                 } label: {
-                    Text("JITを有効化（1タップ）")
+                    Text("JITを有効化（デバッガ接続・ゲスト起動待ち）")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -713,6 +840,13 @@ struct AppNextJITSection: View {
                     Text("次回起動時から自動でJITを有効化")
                         .font(.footnote)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if !jit.builtInEnablerSelected {
+                    Button("ゲスト起動時のJIT取得をAppNext内蔵JITにする") {
+                        jit.selectBuiltInEnabler()
+                    }
+                    .font(.footnote)
+                    .disabled(jit.running)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Button("準備状態を確認") { jit.run(.prepare) }
@@ -742,8 +876,9 @@ struct AppNextJITSection: View {
                         ProgressView(value: min(max(fraction, 0), 1))
                             .progressViewStyle(.linear)
                     }
-                    Text("有効化が終わるまでこの画面のまま待ってください。"
-                         + "アプリ側のJIT割り当てが始まると完了します")
+                    Text("デバッガ接続後は、JITで起動する設定の"
+                         + "ゲストアプリを起動してください。アプリ側の"
+                         + "JIT割り当てが始まるとスクリプトが完了します")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -772,11 +907,15 @@ struct AppNextJITSection: View {
             .background(Color(.secondarySystemGroupedBackground))
             .cornerRadius(10)
             Text("LocalDevVPNをオンにし、ペアリングファイルがある状態で"
-                 + "使います。StikDebugを開かずに、このAppNextプロセスへ"
-                 + "JITを付けます。TXM搭載機では、ゲストアプリ側が"
-                 + "universal.jsのbrkプロトコルに対応している場合に"
-                 + "効きます（対応していないアプリには後付けできません）。"
-                 + "マルチタスクで別プロセス起動中のアプリは対象外です。")
+                 + "使います。StikDebugを開かずにJITを付けます。"
+                 + "TXM搭載機では、ゲストアプリの起動と同時に"
+                 + "スクリプトが動く必要があります：アプリの設定で"
+                 + "「JITで起動」をオンにし、必要ならJIT起動"
+                 + "スクリプト（universal.js等）を選んで起動すると、"
+                 + "内蔵JITが自動で接続します。ゲスト側がbrk"
+                 + "プロトコルに対応していないアプリには後付け"
+                 + "できません。TXM強制実行は通常オフのままで"
+                 + "大丈夫です。")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -784,6 +923,7 @@ struct AppNextJITSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
+            jit.seedBuiltInEnablerIfNeeded()
             jit.refreshPreflight()
             jit.startStatusPolling()
             jit.autoEnableIfNeeded()
