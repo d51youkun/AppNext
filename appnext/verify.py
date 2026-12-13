@@ -519,6 +519,10 @@ def main():
     check('stikdebug self-attach guard trace',
           b'AppNextSelfAttachGuard' in swiftui
           and b'livecontainer-launch' in swiftui)
+    # Mic/camera: VoIP guests launch in the host process
+    # (extensions cannot use mic/camera/CallKit).
+    check('voip guest classic launch trace',
+          b'AppNextVoIPGuestClassicLaunch' in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
