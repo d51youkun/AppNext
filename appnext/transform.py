@@ -1300,6 +1300,19 @@ def step_tcc_usage_descriptions(tree):
         'NSNearbyInteractionAllowOnceUsageDescription': generic,
         'NSSensorKitUsageDescription': generic,
     }
+    # LiveProcess usage descriptions actually come from
+    # INFOPLIST_KEY_* build settings (they override the source
+    # Info.plist in the packaged appex; verified by IPA check).
+    pbx = os.path.join(tree, 'LiveContainer.xcodeproj',
+                       'project.pbxproj')
+    replace_in_file(pbx, [
+        ('INFOPLIST_KEY_NSCameraUsageDescription = '
+         '"The guest app is requesting for this permission.";',
+         f'INFOPLIST_KEY_NSCameraUsageDescription = "{cam}";', 2),
+        ('INFOPLIST_KEY_NSMicrophoneUsageDescription = '
+         '"The guest app is requesting for this permission.";',
+         f'INFOPLIST_KEY_NSMicrophoneUsageDescription = "{mic}";', 2),
+    ], 'LiveProcess INFOPLIST_KEY mic/camera')
     lp = os.path.join(tree, 'LiveProcess', 'Info.plist')
     text = open(lp, encoding='utf-8').read()
     added = 0
