@@ -11,7 +11,7 @@
       "bundleIdentifier": "com.kdt.livecontainer",
       "developerName": "夏村洋平",
       "subtitle": "iOSアプリを実際にインストールせずに実行できます",
-      "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。LiveContainer を土台に内蔵ストアとして AltStore を同梱し、日本語化・青テーマ・新しいアイコンを適用、JITデバッガ（StikDebug）も同梱しています。\n\nバンドルIDなどの AppID は公式のまま変更していません。",
+      "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。内蔵ストア AppNextStore を同梱し、日本語化・青テーマ・新しいアイコンを適用、JITデバッガ（StikDebug）も同梱しています。ショートカットも日本語表示です。",
       "version": "1.4.16",
       "versionDate": "2026-12-13T08:50:23Z",
       "versionDescription": "AppNext 1.4.16：上流 LiveContainer (5e25b29) に追随した自動ビルドです。内蔵ストアは AppNextStore（0.7.0-20261206.542+6c257acf、デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。",
