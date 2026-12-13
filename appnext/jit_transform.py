@@ -359,6 +359,98 @@ def patch_pbxproj(text, fail):
     return text
 
 
+def patch_jit_enabler_type(text, fail):
+    # New JIT enabler choice: AppNext built-in StikJIT. Raw values
+    # of existing cases are stored in app-group defaults, so the
+    # new case appends at 7 and nothing is renumbered.
+    if 'AppNextBuiltIn' in text:
+        fail('jit: LCSettingsView.swift already patched')
+    text = _replace(
+        text,
+        "    case StosDebugLC = 6\n",
+        "    case StosDebugLC = 6\n"
+        "    case AppNextBuiltIn = 7\n",
+        1, 'LCSettingsView JITEnablerType case', fail)
+    text = _replace(
+        text,
+        '        case .SideJITServer: "SideJITServer/JITStreamer 2.0"\n',
+        '        case .SideJITServer: "SideJITServer/JITStreamer 2.0"\n'
+        '        case .AppNextBuiltIn: "AppNext内蔵JIT"\n',
+        1, 'LCSettingsView JITEnablerType displayName', fail)
+    return text
+
+
+def patch_ask_for_jit(text, fail):
+    # Guest-launch JIT acquisition through the built-in helper.
+    # Timing is the fix for the 2026-12-13 device video: on TXM
+    # hardware the script only completes while a guest JIT
+    # allocator is starting and answering the brk protocol, so
+    # the helper must start here, right before the guest, with
+    # the guest's own JIT launch script -- not standalone against
+    # the idle host.
+    if 'AppNextBuiltIn' in text:
+        fail('jit: LCUtilsExtensions.swift already patched')
+    text = _replace(
+        text,
+        "        if(jitEnabler == .SideJITServer){",
+        """        if jitEnabler == .AppNextBuiltIn {
+            await AppNextJITCoordinator.shared.runForGuest(
+                scriptBase64: script, appName: appName)
+            onServerMessage?("AppNext内蔵JITで接続しています。デバッガ接続後にアプリが起動します。")
+            return false
+        } else if(jitEnabler == .SideJITServer){""",
+        1, 'LCUtilsExtensions askForJIT built-in branch', fail)
+    return text
+
+
+def patch_jit_launch_modal(text, fail):
+    # In-process guest launch: auto-confirm the JIT waiting modal
+    # once the built-in helper is attached and its script is
+    # waiting, so the guest starts while the script can still
+    # answer its brk calls (no manual tap timing). Multitask
+    # guests get the helper targeted at their LiveProcess PID.
+    if 'AppNextBuiltIn' in text or 'runForGuest' in text:
+        fail('jit: LCAppListView.swift already patched')
+    text = _replace(
+        text,
+        "        guard let result = await jitAlert.open(), result else {",
+        """        if LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType") == 7 {
+            Task {
+                for _ in 0..<240 {
+                    let ready = await MainActor.run {
+                        AppNextJITCoordinator.shared.sessionEnabled
+                            || (AppNextJITCoordinator.shared.running
+                                && AppNextJITCoordinator.isDebugged)
+                    }
+                    if ready {
+                        await MainActor.run {
+                            jitAlert.close(result: true)
+                        }
+                        return
+                    }
+                    try? await Task.sleep(
+                        nanoseconds: 500_000_000)
+                }
+            }
+        }
+        guard let result = await jitAlert.open(), result else {""",
+        1, 'LCAppListView jitLaunch auto-confirm', fail)
+    text = _replace(
+        text,
+        """    func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
+        await MainActor.run {""",
+        """    func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
+        await MainActor.run {
+            if LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType") == 7 {
+                AppNextJITCoordinator.shared.runForGuest(
+                    scriptBase64: script, appName: appName,
+                    targetPID: pid_t(pid))
+                return
+            }""",
+        1, 'LCAppListView jitLaunch withPID built-in branch', fail)
+    return text
+
+
 def step_jit(tree, jithelper_dir, xcframework, fail, log):
     """Apply the built-in StikJIT integration to an upstream tree."""
     if not jithelper_dir or not os.path.isdir(jithelper_dir):
@@ -416,6 +508,15 @@ def step_jit(tree, jithelper_dir, xcframework, fail, log):
         (os.path.join(tree, 'LiveContainerSwiftUI',
                       'LiveContainerSwiftUI-Bridging-Header.h'),
          patch_bridging_header, 'bridging header'),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                      'Settings', 'LCSettingsView.swift'),
+         patch_jit_enabler_type, 'LCSettingsView.swift'),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                      'LCUtilsExtensions.swift'),
+         patch_ask_for_jit, 'LCUtilsExtensions.swift'),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                      'AppList', 'LCAppListView.swift'),
+         patch_jit_launch_modal, 'LCAppListView.swift'),
         (os.path.join(tree, 'LiveContainer.xcodeproj',
                       'project.pbxproj'),
          patch_pbxproj, 'project.pbxproj'),
