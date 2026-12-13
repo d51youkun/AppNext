@@ -454,9 +454,14 @@ def main():
     check('builtin stikdebug framework bundled',
           exists('Frameworks/StikDebugApp.framework/StikDebug')
           and exists('Frameworks/StikDebugApp.framework/LCAppInfo.plist'))
+    # 'builtinStikDebug' is a Swift small string in the SwiftUI
+    # binary (immediate-encoded, no __cstring trace); the long
+    # framework path + accessibility label are the reliable traces
+    # there, the ObjC bootstrap string traces in the host binary.
     check('builtin stikdebug trace',
-          b'builtinStikDebug' in swiftui
-          and 'AppNext2内蔵StikDebug'.encode() in swiftui
+          b'StikDebugApp.framework' in swiftui
+          and ('AppNext2内蔵StikDebug'.encode() in swiftui
+               or 'AppNext2内蔵StikDebug'.encode('utf-16-le') in swiftui)
           and b'builtinStikDebug' in host_bin
           and b'StikDebugApp.framework' in host_bin)
     check('NextJITServer display trace',
