@@ -111,11 +111,37 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// Persisted after the first successful manual enable; the
     /// toggle in the JIT section can turn it back off.
     @Published var autoEnable: Bool =
-        UserDefaults.standard.bool(forKey: "AppNextJITAutoEnable") {
+        UserDefaults.standard.bool(forKey: "AppNextJITAutoEnable")
+            || LCUtils.appGroupUserDefault.bool(
+                forKey: "AppNextJITAutoEnable") {
         didSet {
+            // Shared through the app group so enabling once in
+            // AppNext2 also arms automatic JIT in the primary
+            // container (and the other way round).
             UserDefaults.standard.set(autoEnable,
                                       forKey: "AppNextJITAutoEnable")
+            LCUtils.appGroupUserDefault.set(
+                autoEnable, forKey: "AppNextJITAutoEnable")
+            LCUtils.appGroupUserDefault.set(
+                autoEnable, forKey: "AppNextJITAutoGuestLaunch")
         }
+    }
+
+    /// AppNext2 container (the one carrying built-in StikDebug).
+    nonisolated static var isAppNext2Container: Bool {
+        let scheme = LCUtils.appUrlScheme()?.lowercased()
+        return scheme == "appnext2" || scheme == "livecontainer2"
+    }
+
+    /// After the first successful enable, every guest launches
+    /// with JIT automatically (no per-app 「JITで起動」 toggle and
+    /// no script menu). Read from LCAppModel.runApp, hence
+    /// nonisolated + app-group defaults only.
+    nonisolated static var autoGuestJITEnabled: Bool {
+        LCUtils.appGroupUserDefault.bool(
+            forKey: "AppNextJITAutoGuestLaunch")
+            || LCUtils.appGroupUserDefault.bool(
+                forKey: "AppNextJITAutoEnable")
     }
     private var probing = false
     private var lastProbeAt = Date.distantPast
@@ -197,9 +223,11 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// no JIT launch script configured.
     func assignScriptToSelectedGuest() {
         guard !selectedGuest.isEmpty else { return }
-        var map = UserDefaults.standard.dictionary(
+        var map = LCUtils.appGroupUserDefault.dictionary(
             forKey: "AppNextJITScriptMap") as? [String: String] ?? [:]
         map[selectedGuest] = scriptChoice
+        LCUtils.appGroupUserDefault.set(
+            map, forKey: "AppNextJITScriptMap")
         UserDefaults.standard.set(map, forKey: "AppNextJITScriptMap")
         resultText = "「\(selectedGuest)」にスクリプト「"
             + (scriptChoice == "custom"
@@ -209,12 +237,17 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     }
 
     func resolvedScriptBase64(appName: String?) -> String? {
-        let map = UserDefaults.standard.dictionary(
-            forKey: "AppNextJITScriptMap") as? [String: String] ?? [:]
+        let map = LCUtils.appGroupUserDefault.dictionary(
+            forKey: "AppNextJITScriptMap") as? [String: String]
+            ?? UserDefaults.standard.dictionary(
+                forKey: "AppNextJITScriptMap") as? [String: String]
+            ?? [:]
         let choice = appName.flatMap { map[$0] } ?? scriptChoice
         guard choice == "custom" else { return nil }
-        return UserDefaults.standard.string(
+        return LCUtils.appGroupUserDefault.string(
             forKey: "AppNextJITCustomScriptBase64")
+            ?? UserDefaults.standard.string(
+                forKey: "AppNextJITCustomScriptBase64")
     }
 
     func installCustomScript(from url: URL) {
@@ -226,6 +259,9 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             return
         }
         UserDefaults.standard.set(
+            data.base64EncodedString(),
+            forKey: "AppNextJITCustomScriptBase64")
+        LCUtils.appGroupUserDefault.set(
             data.base64EncodedString(),
             forKey: "AppNextJITCustomScriptBase64")
         customScriptName = url.lastPathComponent
@@ -309,6 +345,60 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         return "JIT未接続"
     }
 
+    /// Place the bundled universal.js where the user / StikDebug
+    /// can see it, without any manual script selection or file
+    /// placement (「スプリクトも自動で配置」). The helper itself
+    /// already defaults to the bundled universal script; this
+    /// keeps a visible, shared copy in sync with the bundle.
+    func installBundledScriptAutomatically() {
+        let fm = FileManager.default
+        let candidates = [
+            Bundle.main.bundleURL.appendingPathComponent(
+                "Frameworks/StikJIT.framework/universal.js"),
+            Bundle.main.privateFrameworksURL?.appendingPathComponent(
+                "StikJIT.framework/universal.js"),
+        ].compactMap { $0 }
+        guard let source = candidates.first(where: {
+            fm.fileExists(atPath: $0.path)
+        }), let data = try? Data(contentsOf: source),
+              !data.isEmpty else { return }
+        let documents = fm.urls(for: .documentDirectory,
+                                in: .userDomainMask)[0]
+        var destinations = [
+            documents.appendingPathComponent(
+                "JITスクリプト/universal.js"),
+            documents.appendingPathComponent(
+                "StikDebug/universal.js"),
+        ]
+        if let shared = fm.containerURL(
+            forSecurityApplicationGroupIdentifier:
+                LCSharedUtils.appGroupID()) {
+            destinations.append(shared.appendingPathComponent(
+                "JITスクリプト/universal.js"))
+        }
+        for dest in destinations {
+            if (try? Data(contentsOf: dest)) == data { continue }
+            try? fm.createDirectory(
+                at: dest.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            try? data.write(to: dest, options: .atomic)
+        }
+        LCUtils.appGroupUserDefault.set(
+            true, forKey: "AppNextJITScriptAutoPlaced")
+    }
+
+    /// AppNext2 carries JIT built in: force the built-in enabler
+    /// there (no StikDebug menu round-trip) and auto-place the
+    /// script. In the primary container this only arms once the
+    /// user has enabled JIT successfully at least once.
+    func seedAutoJITIfNeeded() {
+        if Self.isAppNext2Container || autoEnable {
+            LCUtils.appGroupUserDefault.set(
+                7, forKey: "LCJITEnablerType")
+            installBundledScriptAutomatically()
+        }
+    }
+
     /// Make the built-in helper the guest-launch JIT enabler.
     /// Seeded once when the user has no working enabler configured
     /// (SideJITServer default with no address); an explicit other
@@ -366,6 +456,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// already holds. Any failure leaves the manual button as-is.
     func autoEnableIfNeeded() {
         seedBuiltInEnablerIfNeeded()
+        seedAutoJITIfNeeded()
         guard autoEnable, !autoAttempted, !running,
               !sessionEnabled, !Self.isDebugged else { return }
         guard #available(iOS 17.4, *), Self.hasGetTaskAllow,
@@ -642,6 +733,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     func runForGuest(scriptBase64: String?, appName: String?,
                      targetPID: pid_t? = nil) {
         seedBuiltInEnablerIfNeeded()
+        seedAutoJITIfNeeded()
         if running {
             // A standalone/auto attach is already waiting for a
             // guest; that is exactly what this launch needs.
@@ -803,11 +895,10 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                             message: "時間切れです（\(Int(limit))秒）。"
                                 + "ゲストアプリ側のJIT割り当てが"
                                 + "始まらなかったため、スクリプトは"
-                                + "完了しませんでした。アプリの設定で"
-                                + "「JITで起動」をオンにし、必要なら"
-                                + "JIT起動スクリプト（universal.js等）を"
-                                + "選んで、アプリ起動からやり直して"
-                                + "ください。自動有効化はそのままです")
+                                + "完了しませんでした。ゲストアプリを"
+                                + "起動し直してください（自動でJIT起動し、"
+                                + "スクリプトも自動で適用されます）。"
+                                + "自動有効化はそのままです")
             }
             enableTimeoutWatchdog = timeout
             DispatchQueue.main.asyncAfter(deadline: .now() + limit,
@@ -910,10 +1001,9 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             finish(ok: false,
                    message: "JITスクリプトが応答を得られず停止しました。"
                        + "TXM搭載機では、ゲストアプリの起動と同時に"
-                       + "スクリプトが動く必要があります。アプリの"
-                       + "設定で「JITで起動」をオンにし、必要なら"
-                       + "JIT起動スクリプト（universal.js等）を"
-                       + "選んでからアプリを起動してください。"
+                       + "スクリプトが動く必要があります。ゲストアプリを"
+                       + "起動し直してください（自動でJIT起動し、"
+                       + "スクリプトも自動で適用されます）。"
                        + "自動有効化はそのままです（次回も再試行します）")
         case "result":
             let ok = (event["ok"] as? NSNumber)?.boolValue == true
@@ -969,8 +1059,14 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             lastFailure = ""
             debugged = Self.isDebugged
             // First success turns on automatic enable from the
-            // next launch (user direction 2026-12-12).
+            // next launch, automatic JIT guest launches and
+            // automatic script placement (2026-12-12 / 12-13).
             if !autoEnable { autoEnable = true }
+            LCUtils.appGroupUserDefault.set(
+                true, forKey: "AppNextJITAutoGuestLaunch")
+            LCUtils.appGroupUserDefault.set(
+                7, forKey: "LCJITEnablerType")
+            installBundledScriptAutomatically()
         } else if !ok, currentCommand == .enable {
             // Keep the failure visible in the status line; a stale
             // CS_DEBUGGED must not mask it. Retry stays possible:
@@ -1024,7 +1120,9 @@ struct AppNextJITSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("JIT有効化（内蔵StikJIT）")
+            Text(AppNextJITCoordinator.isAppNext2Container
+                     ? "JIT有効化（AppNext2内蔵JIT）"
+                     : "JIT有効化（内蔵StikJIT）")
                 .font(.title3)
                 .fontWeight(.bold)
             VStack(alignment: .leading, spacing: 12) {
@@ -1032,7 +1130,9 @@ struct AppNextJITSection: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("対象は署名して入れたアプリ（get-task-allow付き）だけです。"
-                     + "インストール済みアプリ全件は対象にしません。")
+                     + "1度有効化したら次回から自動で有効化し、"
+                     + "ゲストも自動でJIT起動します。"
+                     + "スクリプト（universal.js）も自動で配置します。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1146,7 +1246,7 @@ struct AppNextJITSection: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Toggle(isOn: $jit.autoEnable) {
-                    Text("次回起動時から自動でJITを有効化")
+                    Text("1度有効化したら次から自動（ゲストも自動でJIT起動）")
                         .font(.footnote)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1220,11 +1320,12 @@ struct AppNextJITSection: View {
             .cornerRadius(10)
             Text("LocalDevVPNをオンにし、ペアリングファイルがある状態で"
                  + "使います。StikDebugを開かずにJITを付けます。"
-                 + "TXM搭載機では、ゲストアプリの起動と同時に"
-                 + "スクリプトが動く必要があります：アプリの設定で"
-                 + "「JITで起動」をオンにし、必要ならJIT起動"
-                 + "スクリプト（universal.js等）を選んで起動すると、"
-                 + "内蔵JITが自動で接続します。ゲスト側がbrk"
+                         + "TXM搭載機では、ゲストアプリの起動と同時に"
+                 + "スクリプトが動く必要があります。1度有効化"
+                 + "すれば、次回からゲストは自動でJIT起動し、"
+                 + "スクリプトも自動で配置・適用されます"
+                 + "（アプリごとの設定やスクリプト選択は不要です）。"
+                 + "ゲスト側がbrk"
                  + "プロトコルに対応していないアプリには後付け"
                  + "できません。TXM強制実行は通常オフのままで"
                  + "大丈夫です。")
