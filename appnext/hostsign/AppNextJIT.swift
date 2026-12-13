@@ -1031,8 +1031,13 @@ struct AppNextJITSection: View {
                 Text(jit.statusText)
                     .font(.headline)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Picker("対象", selection: $jit.selectedTarget) {
-                    Text("このAppNextのゲスト").tag("host")
+                Text("対象は署名して入れたアプリ（get-task-allow付き）だけです。"
+                     + "インストール済みアプリ全件は対象にしません。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker("署名して入れたアプリ", selection: $jit.selectedTarget) {
+                    Text("このAppNext").tag("host")
                     Text("AppNext2").tag("appnext2")
                     Text("AppNext3").tag("appnext3")
                     Text("Macで有効化").tag("mac")
@@ -1040,12 +1045,18 @@ struct AppNextJITSection: View {
                 .pickerStyle(.segmented)
                 if jit.selectedTarget == "host" {
                     if guests.isEmpty {
-                        Text("対象ゲスト: インストール済みゲストが見つかりません"
-                             + "（ゲスト起動時に自動で接続します）")
+                        Text("スクリプト割り当て先ゲストが見つかりません"
+                             + "（対象選択ではありません。ゲスト起動時に"
+                             + "自動で接続します）")
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     } else {
-                        Picker("対象ゲスト", selection: $jit.selectedGuest) {
+                        Text("下はスクリプト割り当て専用です"
+                             + "（JIT対象の選択ではありません）。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                        Picker("対象ゲスト（スクリプト割り当て専用）",
+                               selection: $jit.selectedGuest) {
                             Text("指定なし").tag("")
                             ForEach(guests) { guest in
                                 Text(guest.name).tag(guest.name)
@@ -1074,7 +1085,15 @@ struct AppNextJITSection: View {
                 } else if jit.selectedTarget == "mac" {
                     Text("MacのAppNext Loaderを開き、USBまたはWi-Fiで"
                          + "このiPadに接続して「JITを有効化」を実行してください。"
-                         + "端末内経路が詰まる場合の代替です。")
+                         + "対象は署名して入れたアプリだけが表示されます。"
+                         + "信頼の通知が来ないとき: ①すでに信頼済みなら"
+                         + "通知は出ないのが正常です。②USB接続＋ロック解除＋"
+                         + "MacのFinderでiPadを選ぶと信頼ダイアログが出ます。"
+                         + "③「信頼しない」を押した場合や出ない場合は、"
+                         + "設定＞一般＞転送またはiPadをリセット＞リセット＞"
+                         + "位置情報とプライバシーをリセット→再接続してください。"
+                         + "④MacでLoaderが開けない場合は右クリック→開く／"
+                         + "設定＞プライバシーとセキュリティ＞このまま開く。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
