@@ -484,6 +484,17 @@ def main():
                or 'AppNext2内蔵StikDebug'.encode('utf-16-le') in swiftui)
           and b'builtinStikDebug' in shared_bin
           and b'StikDebugApp.framework' in shared_bin)
+    # AppNext2 built-in JIT + auto guest launch + auto script
+    # placement (2026-12-13). Long Japanese UI strings and the
+    # app-group keys are the reliable binary traces.
+    check('appnext2 builtin jit auto trace',
+          b'AppNextJITAutoGuestLaunch' in swiftui
+          and b'AppNextJITScriptAutoPlaced' in swiftui
+          and ('AppNext2内蔵JIT'.encode() in swiftui
+               or 'AppNext2内蔵JIT'.encode('utf-16-le') in swiftui)
+          and ('ゲストも自動でJIT起動'.encode() in swiftui
+               or 'ゲストも自動でJIT起動'.encode('utf-16-le')
+               in swiftui))
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
