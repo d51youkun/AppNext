@@ -482,9 +482,133 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             // guest; that is exactly what this launch needs.
             return
         }
-        run(.enable, scriptBase64: scriptBase64,
+        // Script extraction (2026-12-13 user direction):
+        // 「AppNext2からやったJITのスプリクトを自動で吸い出し、
+        // 次からJIT起動メニュー挟まずできるように」
+        // If the guest has no configured JIT launch script, reuse
+        // the script StikDebug used (extracted + saved), so no
+        // script-choice menu is needed on later launches.
+        let script = (scriptBase64?.isEmpty == false)
+            ? scriptBase64
+            : Self.extractedStikDebugScriptBase64()
+        run(.enable, scriptBase64: script,
             targetPID: targetPID,
             purpose: appName.map { "ゲスト「\($0)」起動" } ?? "ゲスト起動")
+    }
+
+    /// Extract the JIT script StikDebug used and persist it.
+    ///
+    /// StikDebug stores per-app assignments (BundleScriptMap) and
+    /// a default (DefaultScriptName) in its preferences, and user
+    /// scripts as .js files under its home (Documents/StikDebug in
+    /// this container, or the app-group container). Scan those
+    /// homes, resolve the assigned/default script name to a .js
+    /// file (bundled universal/legacy/Geode/maciOS included), save
+    /// it base64 in app-group defaults, and return it. A previously
+    /// extracted script is reused when no newer assignment is
+    /// found. Note: another container's Documents (e.g. an old
+    /// AppNext2 install) is not readable from here; running the
+    /// built-in StikDebug once in this container makes its script
+    /// extractable, after which it is applied automatically.
+    static func extractedStikDebugScriptBase64() -> String? {
+        let defaults = LCUtils.appGroupUserDefault
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let docs = fm.urls(for: .documentDirectory,
+                              in: .userDomainMask).first {
+            roots.append(docs.appendingPathComponent("StikDebug"))
+            roots.append(docs)
+        }
+        if let group = fm.containerURL(
+            forSecurityApplicationGroupIdentifier:
+                "group.com.SideStore.SideStore") {
+            roots.append(group.appendingPathComponent("StikDebug"))
+            roots.append(group)
+        }
+        // Collect preference plists + js files (bounded scan).
+        var scriptName: String?
+        var jsFiles: [String: URL] = [:]
+        for root in roots {
+            guard let walker = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]) else { continue }
+            var seen = 0
+            for case let url as URL in walker {
+                seen += 1
+                if seen > 4000 { break }
+                let depth = url.pathComponents.count
+                    - root.pathComponents.count
+                if depth > 6 {
+                    walker.skipDescendants()
+                    continue
+                }
+                if url.pathExtension == "js" {
+                    jsFiles[url.lastPathComponent] = url
+                    jsFiles[url.deletingPathExtension()
+                        .lastPathComponent] = url
+                } else if url.pathExtension == "plist",
+                          url.path.contains("Preferences")
+                            || url.lastPathComponent
+                                .contains("stikdebug") {
+                    guard let data = try? Data(contentsOf: url),
+                          let obj = try? PropertyListSerialization
+                            .propertyList(from: data, format: nil),
+                          let dict = obj as? [String: Any]
+                    else { continue }
+                    if let map = dict["BundleScriptMap"]
+                        as? [String: String],
+                       let first = map.values.first,
+                       !first.isEmpty {
+                        scriptName = first
+                    }
+                    if let name = dict["DefaultScriptName"]
+                        as? String, !name.isEmpty {
+                        scriptName = name
+                    }
+                }
+            }
+        }
+        var scriptURL: URL?
+        if let scriptName {
+            scriptURL = jsFiles[scriptName]
+                ?? jsFiles[(scriptName as NSString)
+                    .deletingPathExtension]
+            if scriptURL == nil {
+                // Bundled StikDebug scripts live in the framework.
+                let fw = Bundle.main.bundleURL
+                    .appendingPathComponent(
+                        "Frameworks/StikDebugApp.framework")
+                let candidate = fw.appendingPathComponent(
+                    scriptName.hasSuffix(".js")
+                        ? scriptName : scriptName + ".js")
+                if fm.fileExists(atPath: candidate.path) {
+                    scriptURL = candidate
+                }
+            }
+        }
+        if scriptURL == nil {
+            // No assignment found: only auto-pick when there is a
+            // single user script, never guess among several.
+            let userScripts = Set(jsFiles.values.filter {
+                !$0.path.contains("StikDebugApp.framework")
+            })
+            if userScripts.count == 1 {
+                scriptURL = userScripts.first
+            }
+        }
+        if let scriptURL,
+           let data = try? Data(contentsOf: scriptURL),
+           !data.isEmpty, data.count < 4_000_000 {
+            let encoded = data.base64EncodedString()
+            defaults.set(encoded,
+                         forKey: "AppNextExtractedJITScriptBase64")
+            defaults.set(scriptURL.lastPathComponent,
+                         forKey: "AppNextExtractedJITScriptName")
+            return encoded
+        }
+        return defaults.string(
+            forKey: "AppNextExtractedJITScriptBase64")
     }
 
     func run(_ command: AppNextJITCommand,
