@@ -386,10 +386,12 @@ def main():
           and b'Installs an IPA file with SideStore.' not in intent_blob
           and b'normal mode in LiveContainer' not in intent_blob
           and b'Refresh All Apps' not in intent_blob)
+    _usage = [v for k, v in plist('Info.plist').items()
+              if 'UsageDescription' in k and isinstance(v, str)]
     check('usage descriptions Japanese',
-          'ゲストアプリがこの許可をリクエストしています。'.encode()
-          in blob('Info.plist')
-          and b'The guest app is requesting' not in blob('Info.plist'))
+          len(_usage) >= 10
+          and not any('The guest app is requesting' in v for v in _usage)
+          and any('ゲストアプリがこの許可' in v for v in _usage))
 
     support = blob('Frameworks/SideStoreSupport.framework/SideStoreSupport')
     for needle in (b'group.com.SideStore.SideStore',
