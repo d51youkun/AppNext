@@ -175,6 +175,8 @@ def step_patch(tree, patch_path):
                    'LCCertificateData',
                    'SideStoreSigningCertificate.p12',
                    'AppNextNoAutoUpdateSeedVersion',
+                   'SSFriendlyAuthError',
+                   'hook_alertControllerWithTitle',
                    'appnext-mods-source.by-youhei.workers.dev'):
         if needle not in hooks:
             fail(f'SideStoreHooks.m missing {needle!r} after patch')
