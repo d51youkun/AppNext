@@ -52,6 +52,7 @@
 
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -121,6 +122,170 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     private var currentCommand: AppNextJITCommand?
     private var autoAttempted = false
     private var statusTimer: Timer?
+
+    // MARK: - Settings-menu target / script assignment
+    // StikDebug (AGPL-3.0) is not copied; this is an original
+    // settings UI over the existing StikJIT (MPL-2.0) helper.
+    // No guest-app embedding and no launch-path change: targets
+    // other than this host are handed to that container's own
+    // StikDebug (AppNext2) or to the Mac companion, so the host
+    // never self-attaches through a second UI process.
+    @Published var selectedTarget: String =
+        UserDefaults.standard.string(forKey: "AppNextJITTarget")
+            ?? "host" {
+        didSet { UserDefaults.standard.set(
+            selectedTarget, forKey: "AppNextJITTarget") }
+    }
+    @Published var selectedGuest: String =
+        UserDefaults.standard.string(forKey: "AppNextJITGuest") ?? "" {
+        didSet { UserDefaults.standard.set(
+            selectedGuest, forKey: "AppNextJITGuest") }
+    }
+    @Published var scriptChoice: String =
+        UserDefaults.standard.string(forKey: "AppNextJITScript")
+            ?? "universal" {
+        didSet { UserDefaults.standard.set(
+            scriptChoice, forKey: "AppNextJITScript") }
+    }
+    @Published var customScriptName: String =
+        UserDefaults.standard.string(
+            forKey: "AppNextJITCustomScriptName") ?? ""
+
+    struct GuestApp: Identifiable, Hashable {
+        var id: String { bundleID }
+        let name: String
+        let bundleID: String
+    }
+
+    static func guestApps() -> [GuestApp] {
+        let fm = FileManager.default
+        let documents = fm.urls(for: .documentDirectory,
+                                in: .userDomainMask)[0]
+        var roots = [documents.appendingPathComponent("Applications")]
+        if let shared = fm.containerURL(
+            forSecurityApplicationGroupIdentifier:
+                "group.com.SideStore.SideStore") {
+            roots.append(shared.appendingPathComponent(
+                "LiveContainer/Applications"))
+        }
+        var seen = Set<String>()
+        var apps: [GuestApp] = []
+        for root in roots {
+            let entries = (try? fm.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: nil)) ?? []
+            for entry in entries where entry.pathExtension == "app" {
+                let plistURL = entry.appendingPathComponent("Info.plist")
+                guard let data = try? Data(contentsOf: plistURL),
+                      let plist = try? PropertyListSerialization
+                          .propertyList(from: data, options: [],
+                                        format: nil) as? [String: Any],
+                      let bundleID = plist["CFBundleIdentifier"]
+                          as? String,
+                      !seen.contains(bundleID) else { continue }
+                seen.insert(bundleID)
+                let name = (plist["CFBundleDisplayName"] as? String)
+                    ?? (plist["CFBundleName"] as? String)
+                    ?? entry.deletingPathExtension().lastPathComponent
+                apps.append(GuestApp(name: name, bundleID: bundleID))
+            }
+        }
+        return apps.sorted { $0.name < $1.name }
+    }
+
+    /// Per-guest script assignment (app name -> choice), applied
+    /// automatically at guest launch when the guest itself has
+    /// no JIT launch script configured.
+    func assignScriptToSelectedGuest() {
+        guard !selectedGuest.isEmpty else { return }
+        var map = UserDefaults.standard.dictionary(
+            forKey: "AppNextJITScriptMap") as? [String: String] ?? [:]
+        map[selectedGuest] = scriptChoice
+        UserDefaults.standard.set(map, forKey: "AppNextJITScriptMap")
+        resultText = "「\(selectedGuest)」にスクリプト「"
+            + (scriptChoice == "custom"
+               ? (customScriptName.isEmpty ? "カスタム" : customScriptName)
+               : "universal")
+            + "」を割り当てました。次回ゲスト起動時に自動適用します。"
+    }
+
+    func resolvedScriptBase64(appName: String?) -> String? {
+        let map = UserDefaults.standard.dictionary(
+            forKey: "AppNextJITScriptMap") as? [String: String] ?? [:]
+        let choice = appName.flatMap { map[$0] } ?? scriptChoice
+        guard choice == "custom" else { return nil }
+        return UserDefaults.standard.string(
+            forKey: "AppNextJITCustomScriptBase64")
+    }
+
+    func installCustomScript(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty,
+              data.count < 2_000_000 else {
+            resultText = "スクリプトを読み込めませんでした（2MB未満の.jsを選んでください）"
+            return
+        }
+        UserDefaults.standard.set(
+            data.base64EncodedString(),
+            forKey: "AppNextJITCustomScriptBase64")
+        customScriptName = url.lastPathComponent
+        UserDefaults.standard.set(
+            customScriptName, forKey: "AppNextJITCustomScriptName")
+        scriptChoice = "custom"
+        resultText = "カスタムスクリプト「\(customScriptName)」を取り込みました。"
+    }
+
+    func installPairingFile(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(
+                  from: data, options: [], format: nil)
+                  as? [String: Any],
+              plist["private_key"] != nil else {
+            resultText = "RemotePairing形式のペアリングファイルではありません。"
+                + "a-Shellの appnext-pair で生成した "
+                + "PairingFile_RemoteRP.plist を選んでください。"
+            return
+        }
+        let fm = FileManager.default
+        let documents = fm.urls(for: .documentDirectory,
+                                in: .userDomainMask)[0]
+        var destinations = [documents.appendingPathComponent(
+            "ペアリングファイル/PairingFile_RemoteRP.plist")]
+        if let shared = fm.containerURL(
+            forSecurityApplicationGroupIdentifier:
+                "group.com.SideStore.SideStore") {
+            destinations.append(shared.appendingPathComponent(
+                "PairingFile_RemoteRP.plist"))
+        }
+        var placed = 0
+        for dest in destinations {
+            try? fm.createDirectory(
+                at: dest.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            if (try? data.write(to: dest, options: .atomic)) != nil {
+                placed += 1
+            }
+        }
+        refreshPreflight()
+        resultText = placed > 0
+            ? "ペアリングファイルを配置しました。"
+            : "ペアリングファイルの配置に失敗しました。"
+    }
+
+    func openContainer(_ scheme: String, label: String) {
+        guard let url = URL(string: scheme + "://") else { return }
+        UIApplication.shared.open(url) { [weak self] ok in
+            Task { @MainActor in
+                self?.resultText = ok
+                    ? "\(label)を開きました。左上のStikDebugから"
+                      + "AppNextを選んでJITを有効化してください。"
+                    : "\(label)が見つかりません。「複数のAppNext」から"
+                      + "生成・インストールしてください。"
+            }
+        }
+    }
 
     var statusText: String {
         // CS_DEBUGGED remains set after any past attach, so it must
@@ -482,7 +647,8 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             // guest; that is exactly what this launch needs.
             return
         }
-        run(.enable, scriptBase64: scriptBase64,
+        run(.enable, scriptBase64: scriptBase64
+                ?? resolvedScriptBase64(appName: appName),
             targetPID: targetPID,
             purpose: appName.map { "ゲスト「\($0)」起動" } ?? "ゲスト起動")
     }
@@ -852,6 +1018,9 @@ extension AppNextJITCoordinator: NSXPCListenerDelegate,
 
 struct AppNextJITSection: View {
     @StateObject private var jit = AppNextJITCoordinator.shared
+    @State private var guests: [AppNextJITCoordinator.GuestApp] = []
+    @State private var importingPairing = false
+    @State private var importingScript = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -862,10 +1031,87 @@ struct AppNextJITSection: View {
                 Text(jit.statusText)
                     .font(.headline)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Picker("対象", selection: $jit.selectedTarget) {
+                    Text("このAppNextのゲスト").tag("host")
+                    Text("AppNext2").tag("appnext2")
+                    Text("AppNext3").tag("appnext3")
+                    Text("Macで有効化").tag("mac")
+                }
+                .pickerStyle(.segmented)
+                if jit.selectedTarget == "host" {
+                    if guests.isEmpty {
+                        Text("対象ゲスト: インストール済みゲストが見つかりません"
+                             + "（ゲスト起動時に自動で接続します）")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Picker("対象ゲスト", selection: $jit.selectedGuest) {
+                            Text("指定なし").tag("")
+                            ForEach(guests) { guest in
+                                Text(guest.name).tag(guest.name)
+                            }
+                        }
+                        .font(.footnote)
+                    }
+                    Picker("スクリプト", selection: $jit.scriptChoice) {
+                        Text("universal（標準）").tag("universal")
+                        Text(jit.customScriptName.isEmpty
+                             ? "カスタム（未取込）"
+                             : "カスタム: \(jit.customScriptName)")
+                            .tag("custom")
+                    }
+                    .font(.footnote)
+                    HStack(spacing: 12) {
+                        Button("スクリプトを取り込む") {
+                            importingScript = true
+                        }
+                        Button("対象ゲストに割り当て") {
+                            jit.assignScriptToSelectedGuest()
+                        }
+                        .disabled(jit.selectedGuest.isEmpty)
+                    }
+                    .font(.footnote)
+                } else if jit.selectedTarget == "mac" {
+                    Text("MacのAppNext Loaderを開き、USBまたはWi-Fiで"
+                         + "このiPadに接続して「JITを有効化」を実行してください。"
+                         + "端末内経路が詰まる場合の代替です。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("別コンテナへのJITは、そのコンテナ側のStikDebugから"
+                         + "付けます（本体から直接付けると自己アタッチで"
+                         + "固まるため）。下のボタンで開いてください。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 12) {
+                    Button("ペアリングファイルを選んで配置") {
+                        importingPairing = true
+                    }
+                    Button("準備状態を再確認") { jit.refreshPreflight() }
+                }
+                .font(.footnote)
                 Button {
-                    jit.run(.enable)
+                    switch jit.selectedTarget {
+                    case "appnext2":
+                        jit.openContainer("appnext2", label: "AppNext2")
+                    case "appnext3":
+                        jit.openContainer("appnext3", label: "AppNext3")
+                    case "mac":
+                        jit.resultText = "MacのAppNext Loaderで"
+                            + "「JITを有効化」を実行してください。"
+                    default:
+                        jit.run(.enable,
+                                scriptBase64: jit.resolvedScriptBase64(
+                                    appName: jit.selectedGuest.isEmpty
+                                        ? nil : jit.selectedGuest),
+                                purpose: jit.selectedGuest.isEmpty
+                                    ? "設定メニュー" : jit.selectedGuest)
+                    }
                 } label: {
-                    Text("JITを有効化（デバッガ接続・ゲスト起動待ち）")
+                    Text(jit.selectedTarget == "host" ? "JITを有効化（デバッガ接続・ゲスト起動待ち）" : "対象を開く")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -969,7 +1215,22 @@ struct AppNextJITSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fileImporter(isPresented: $importingPairing,
+                      allowedContentTypes: [.propertyList, .data]) { result in
+            if case .success(let url) = result {
+                jit.installPairingFile(from: url)
+            }
+        }
+        .fileImporter(isPresented: $importingScript,
+                      allowedContentTypes: [
+                          UTType(filenameExtension: "js") ?? .data,
+                          .plainText]) { result in
+            if case .success(let url) = result {
+                jit.installCustomScript(from: url)
+            }
+        }
         .onAppear {
+            guests = AppNextJITCoordinator.guestApps()
             jit.seedBuiltInEnablerIfNeeded()
             jit.refreshPreflight()
             jit.startStatusPolling()
