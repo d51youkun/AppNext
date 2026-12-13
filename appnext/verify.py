@@ -480,10 +480,21 @@ def main():
           str(ja_stik.count('" = "')))
     check('builtin stikdebug trace',
           b'StikDebugApp.framework' in swiftui
-          and ('AppNext2内蔵StikDebug'.encode() in swiftui
-               or 'AppNext2内蔵StikDebug'.encode('utf-16-le') in swiftui)
+          and ('内蔵StikDebug'.encode() in swiftui
+               or '内蔵StikDebug'.encode('utf-16-le') in swiftui)
           and b'builtinStikDebug' in shared_bin
           and b'StikDebugApp.framework' in shared_bin)
+    # Primary built-in StikDebug + native multitask + script
+    # extraction (2026-12-13): traces in the SwiftUI binary and
+    # host scene manifest.
+    check('stikdebug primary/multitask/script traces',
+          ('内蔵StikDebugを開く'.encode() in swiftui
+           or '内蔵StikDebugを開く'.encode('utf-16-le') in swiftui)
+          and b'AppNextExtractedJITScriptBase64' in swiftui
+          and b'AppNextNativeMultitaskSeedVersion' in swiftui
+          and (host_info.get('UIApplicationSceneManifest') or {})
+              .get('UIApplicationSupportsMultipleScenes') is True
+          and host_info.get('UIRequiresFullScreen') is not True)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
