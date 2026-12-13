@@ -608,8 +608,8 @@ def main():
           or 'JITを有効化（デバッガ接続・ゲスト起動待ち）'
           .encode('utf-16-le') in lcsui)
     check('JIT auto-enable trace',
-          '次回起動時から自動でJITを有効化'.encode('utf-8') in lcsui
-          or '次回起動時から自動でJITを有効化'.encode('utf-16-le')
+          '1度有効化したら次から自動'.encode('utf-8') in lcsui
+          or '1度有効化したら次から自動'.encode('utf-16-le')
           in lcsui)
     check('JIT settings-menu target trace',
           '対象ゲスト'.encode('utf-8') in lcsui
