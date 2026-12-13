@@ -33,7 +33,16 @@ pub struct InstalledApp {
     pub name: String,
     pub bundle_id: String,
     pub version: String,
+    /// CFBundleExecutable（実行中プロセス名との照合用）
+    pub executable: String,
+    /// get-task-allow=true（＝署名して入れた、JIT可能なアプリ）
+    pub get_task_allow: bool,
+    /// Entitlements辞書自体を取得できたか（判定可否の区別用）
+    pub entitlements_known: bool,
 }
+
+/// 「信頼」の通知が来ない場合の案内（JIT画面・接続エラーで共用）。
+pub const TRUST_GUIDANCE: &str = "信頼の通知が来ないとき: ①すでに信頼済みなら通知は出ないのが正常です。そのまま進めてください。②出ていない場合は、USBで接続し、iPadのロックを解除して、MacのFinderでiPadを選ぶと信頼ダイアログが出ます。③「信頼しない」を押した場合や出ない場合は、iPadの「設定 > 一般 > 転送またはiPadをリセット > リセット > 位置情報とプライバシーをリセット」→USBを抜き差しして再接続してください。④MacでLoaderが開けない場合は、アプリを右クリック→「開く」、または「設定 > プライバシーとセキュリティ > このまま開く」を押してください。";
 
 /// ペアリングファイル配置先（表示名 → Documents配下の相対パス、;区切りで複数可）
 pub const PAIRING_TARGETS: &[(&str, &str)] = &[
@@ -50,7 +59,7 @@ pub const PAIRING_TARGETS: &[(&str, &str)] = &[
 pub async fn list_devices() -> Result<Vec<DeviceInfo>, String> {
     let mut usbmuxd = UsbmuxdConnection::default()
         .await
-        .map_err(|e| format!("usbmuxdに接続できません（iPadをUSB接続し、Finderで信頼済みにしてください）: {e:?}"))?;
+        .map_err(|e| format!("usbmuxdに接続できません（iPadをUSB接続し、Finderで信頼済みにしてください）: {e:?}。{TRUST_GUIDANCE}"))?;
     let devs = usbmuxd
         .get_devices()
         .await
@@ -265,10 +274,27 @@ pub async fn list_installed_apps(udid: &str) -> Result<Vec<InstalledApp>, String
             .and_then(|v| v.as_string())
             .unwrap_or("")
             .to_string();
+        let executable = dict
+            .and_then(|d| d.get("CFBundleExecutable"))
+            .and_then(|v| v.as_string())
+            .unwrap_or("")
+            .to_string();
+        // installation_proxy Lookup の Entitlements で
+        // get-task-allow を判定する（署名して入れたアプリだけがJIT可能）。
+        let entitlements = dict.and_then(|d| d.get("Entitlements"));
+        let entitlements_known = entitlements.is_some();
+        let get_task_allow = entitlements
+            .and_then(|v| v.as_dictionary())
+            .and_then(|d| d.get("get-task-allow"))
+            .and_then(|v| v.as_boolean())
+            .unwrap_or(false);
         result.push(InstalledApp {
             name: if name.is_empty() { bundle_id.clone() } else { name },
             bundle_id,
             version,
+            executable,
+            get_task_allow,
+            entitlements_known,
         });
     }
     result.sort_by(|a, b| a.name.cmp(&b.name));
