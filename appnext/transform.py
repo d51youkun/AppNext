@@ -1336,7 +1336,7 @@ def step_tcc_usage_descriptions(tree):
     model = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
                          'LCAppModel.swift')
     replace_in_file(model, [
-        ("""    var shouldLaunchInMultitaskMode : Bool {
+        ("""    public var shouldLaunchInMultitaskMode : Bool {
         get {
             if #available(iOS 16.0, *) {
                 return uiIsMultitaskModeSpecificed == .yes ||
@@ -1346,7 +1346,7 @@ def step_tcc_usage_descriptions(tree):
             }
         }
     }""",
-         """    var shouldLaunchInMultitaskMode : Bool {
+         """    public var shouldLaunchInMultitaskMode : Bool {
         get {
             if #available(iOS 16.0, *) {
                 if uiIsMultitaskModeSpecificed == .yes {
