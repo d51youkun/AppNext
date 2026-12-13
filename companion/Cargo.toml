@@ -1,6 +1,6 @@
 [package]
 name = "appnext-loader"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "AppNext Loader - AltServer/iLoader style macOS companion for AppNext"
 license = "MIT"
