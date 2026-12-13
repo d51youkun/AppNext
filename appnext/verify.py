@@ -521,6 +521,17 @@ def main():
           and b'livecontainer-launch' in swiftui)
     # Mic/camera: VoIP guests launch in the host process
     # (extensions cannot use mic/camera/CallKit).
+    # 1.4.11: visible StikDebug toolbar, store classic launch,
+    # multitask seed v2, substrate rewrite/copy traces.
+    check('1411 toolbar/store/seed traces',
+          b'AppNextStikDebugToolbarVisible' in swiftui
+          and b'AppNextBuiltinStoreClassicLaunch' in swiftui
+          and b'AppNextNativeMultitaskSeedV2' in swiftui
+          and b'ladybug.fill' in swiftui)
+    check('1411 substrate rewrite traces',
+          b'AppNextSubstrateRewrite' in shared_bin
+          and b'AppNextSubstrateGuestCopy' in swiftui
+          and exists('Frameworks/CydiaSubstrate.framework/CydiaSubstrate'))
     check('voip guest classic launch trace',
           b'AppNextVoIPGuestClassicLaunch' in swiftui
           and ('権限（マイク'.encode() in swiftui
