@@ -464,6 +464,20 @@ def main():
                        'LiveContainerShared')
                   if exists('Frameworks/LiveContainerShared.framework/'
                             'LiveContainerShared') else b'')
+    # StikDebug Japanese localization (2026-12-13): full ja table
+    # for the bundled StikDebug (en table has 333 keys).
+    ja_stik_rel = ('Frameworks/StikDebugApp.framework/ja.lproj/'
+                   'Localizable.strings')
+    ja_stik = (blob(ja_stik_rel).decode('utf-8', 'replace')
+               if exists(ja_stik_rel) else '')
+    check('stikdebug ja localization bundled',
+          ja_stik.count('" = "') >= 333
+          and 'JITを有効化' in ja_stik
+          and 'ペアリングファイル' in ja_stik
+          and '設定' in ja_stik
+          and exists('Frameworks/StikDebugApp.framework/ja.lproj/'
+                     'InfoPlist.strings'),
+          str(ja_stik.count('" = "')))
     check('builtin stikdebug trace',
           b'StikDebugApp.framework' in swiftui
           and ('AppNext2内蔵StikDebug'.encode() in swiftui
