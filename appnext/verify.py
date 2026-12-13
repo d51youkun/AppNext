@@ -403,6 +403,7 @@ def main():
                    if exists('Frameworks/TweakLoader.dylib') else b'')
     check('siri guard trace',
           b'AppNextSiriGuard' in tweakloader
+          and b'AppNextIconGuard' in tweakloader
           and b'com.apple.developer.siri' in tweakloader
           and b'INVocabulary' in tweakloader)
     # Built-in JIT: the packaged host binary must carry
