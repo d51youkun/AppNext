@@ -48,6 +48,76 @@ pub struct JitProcess {
     pub name: String,
     pub real_app_name: String,
     pub is_application: bool,
+    /// 照合できた署名済みアプリのBundle ID（LiveProcessは空）
+    pub bundle_id: String,
+}
+
+/// プロセス名照合用の正規化（英数字のみ小文字化）。
+fn normalize_name(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// 実行中プロセスを「署名して入れたアプリ（get-task-allow付き）」と
+/// LiveProcess（署名済みホストの拡張）だけに絞る。
+/// DVTのプロセスにはBundle IDが無いため、実行ファイル名・表示名・
+/// Bundle ID末尾と照合する。
+pub fn filter_signed_processes(
+    processes: Vec<JitProcess>,
+    signed_apps: &[pairing::InstalledApp],
+) -> Vec<JitProcess> {
+    let mut result = Vec::new();
+    for mut process in processes {
+        let proc_names = [
+            normalize_name(&process.name),
+            normalize_name(&process.real_app_name),
+        ];
+        if proc_names.iter().any(|n| n == "liveprocess") {
+            result.push(process);
+            continue;
+        }
+        let matched = signed_apps.iter().find(|app| {
+            let bundle_tail = app.bundle_id.rsplit('.').next().unwrap_or("");
+            [
+                normalize_name(&app.executable),
+                normalize_name(&app.name),
+                normalize_name(&app.bundle_id),
+                normalize_name(bundle_tail),
+            ]
+            .iter()
+            .any(|candidate| {
+                !candidate.is_empty() && proc_names.contains(candidate)
+            })
+        });
+        if let Some(app) = matched {
+            process.bundle_id = app.bundle_id.clone();
+            if process.real_app_name.is_empty() {
+                process.real_app_name = app.name.clone();
+            }
+            result.push(process);
+        }
+    }
+    result
+}
+
+/// 署名済みアプリ一覧を取得する。Entitlementsが取れず判定できない
+/// 場合は全件表示に戻さず、理由と対処を返す。
+pub async fn signed_apps(udid: &str) -> Result<Vec<pairing::InstalledApp>, String> {
+    let apps = pairing::list_installed_apps(udid).await.map_err(|e| {
+        format!(
+            "署名して入れたアプリの一覧を取得できません: {e}。iPadのロックを解除し、USBで再接続してください。{}",
+            pairing::TRUST_GUIDANCE
+        )
+    })?;
+    if !apps.is_empty() && !apps.iter().any(|a| a.entitlements_known) {
+        return Err(format!(
+            "署名情報（Entitlements）を取得できないため、署名して入れたアプリを判定できませんでした。全件表示には戻しません。iPadのロックを解除し、USBで再接続してからもう一度試してください。{}",
+            pairing::TRUST_GUIDANCE
+        ));
+    }
+    Ok(apps.into_iter().filter(|a| a.get_task_allow).collect())
 }
 
 #[derive(Debug, Clone)]
@@ -259,7 +329,7 @@ pub async fn prepare_device(
         .await
         .ok()
         .and_then(|v| v.as_unsigned_integer())
-        .ok_or_else(|| "UniqueChipIDを取得できません。iPadのロックを解除して「信頼」済みか確認してください".to_string())?;
+        .ok_or_else(|| format!("UniqueChipIDを取得できません。iPadのロックを解除して「信頼」済みか確認してください。{}", pairing::TRUST_GUIDANCE))?;
 
     status(
         &shared,
@@ -298,7 +368,8 @@ async fn connect_rsd(shared: &Arc<Shared>, device: &DeviceInfo) -> Result<RsdSta
     status(shared, "CoreDeviceProxyトンネルを確立中…");
     let proxy = CoreDeviceProxy::connect(&provider).await.map_err(|e| {
         format!(
-            "CoreDeviceProxyに接続できません: {e:?}。USB接続と「信頼」、デベロッパモードを確認してください（Wi-Fi接続の場合は一度USBで接続し直すと直ることがあります）"
+            "CoreDeviceProxyに接続できません: {e:?}。USB接続と「信頼」、デベロッパモードを確認してください（Wi-Fi接続の場合は一度USBで接続し直すと直ることがあります）。{}",
+            pairing::TRUST_GUIDANCE
         )
     })?;
     let rsd_port = proxy.tunnel_info().server_rsd_port;
@@ -349,6 +420,13 @@ async fn connect_dvt(
 }
 
 pub async fn list_processes(shared: Arc<Shared>, device: DeviceInfo) -> Result<(), String> {
+    // 先に署名済み（get-task-allow付き）アプリを判定する。
+    // 判定できない場合はここで止め、全プロセス表示には戻さない。
+    let signed = signed_apps(&device.udid).await?;
+    status(
+        &shared,
+        format!("署名して入れたアプリ {} 件を判定しました", signed.len()),
+    );
     let mut stack = connect_rsd(&shared, &device).await?;
     let mut dvt = connect_dvt(&mut stack).await?;
     let mut info = DeviceInfoClient::new(&mut dvt)
@@ -358,7 +436,7 @@ pub async fn list_processes(shared: Arc<Shared>, device: DeviceInfo) -> Result<(
         .running_processes()
         .await
         .map_err(|e| format!("プロセス一覧を取得できません: {e:?}"))?;
-    let mut result: Vec<JitProcess> = processes
+    let result: Vec<JitProcess> = processes
         .into_iter()
         .filter(|p| p.pid > 0)
         .map(|p| JitProcess {
@@ -366,8 +444,10 @@ pub async fn list_processes(shared: Arc<Shared>, device: DeviceInfo) -> Result<(
             name: p.name,
             real_app_name: p.real_app_name,
             is_application: p.is_application,
+            bundle_id: String::new(),
         })
         .collect();
+    let mut result = filter_signed_processes(result, &signed);
     // AppNext 関連を先頭へ、その後は名前順
     result.sort_by(|a, b| {
         let rank = |p: &JitProcess| {
@@ -384,7 +464,7 @@ pub async fn list_processes(shared: Arc<Shared>, device: DeviceInfo) -> Result<(
         };
         rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name))
     });
-    status(&shared, format!("プロセス {} 件を取得しました", result.len()));
+    status(&shared, format!("署名して入れたアプリのプロセス {} 件を表示します", result.len()));
     let _ = shared.tx.send(Event::JitProcesses(result));
     Ok(())
 }
@@ -752,7 +832,7 @@ pub async fn enable_jit(
                 .await
                 .map_err(|e| {
                     format!(
-                        "アプリを起動できません: {e:?}。Bundle IDと、アプリがインストール済みか確認してください"
+                        "アプリを起動できません: {e:?}。選んだアプリが署名して入れたアプリ（get-task-allow付き）か確認してください"
                     )
                 })?;
             status(&shared, format!("起動しました: PID {pid}"));
@@ -876,6 +956,42 @@ mod tests {
             tx,
             jit_cancel: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    fn signed_app(name: &str, bundle_id: &str, executable: &str) -> pairing::InstalledApp {
+        pairing::InstalledApp {
+            name: name.into(),
+            bundle_id: bundle_id.into(),
+            version: "1.0".into(),
+            executable: executable.into(),
+            get_task_allow: true,
+            entitlements_known: true,
+        }
+    }
+
+    fn proc(pid: u32, name: &str, real: &str) -> JitProcess {
+        JitProcess {
+            pid,
+            name: name.into(),
+            real_app_name: real.into(),
+            is_application: true,
+            bundle_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn filter_keeps_only_signed_and_liveprocess() {
+        let signed = vec![signed_app("AppNext", "com.example.appnext", "LiveContainer")];
+        let processes = vec![
+            proc(1, "LiveContainer", "AppNext"),
+            proc(2, "LiveProcess", ""),
+            proc(3, "LINE", "LINE"),
+            proc(4, "SpringBoard", ""),
+        ];
+        let kept = filter_signed_processes(processes, &signed);
+        let pids: Vec<u32> = kept.iter().map(|p| p.pid).collect();
+        assert_eq!(pids, vec![1, 2]);
+        assert_eq!(kept[0].bundle_id, "com.example.appnext");
     }
 
     #[test]
