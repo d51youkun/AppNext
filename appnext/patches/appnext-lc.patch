@@ -209,7 +209,7 @@ index 8541a3a..86d93bc 100644
      return LCSharedUtils.appGroupID;
  }
  
-@@ -96,11 +100,228 @@ static id SSSceneObserver;
+@@ -96,11 +100,233 @@ static id SSSceneObserver;
  
  @end
  
@@ -230,6 +230,11 @@ index 8541a3a..86d93bc 100644
 +        [lower containsString:@"unparseable format"] ||
 +        [lower containsString:@"<html"]) {
 +        return @"Appleのサインインサーバーが応答を返しませんでした（503）。少し待ってから、もう一度だけサインインを試してください。繰り返す場合はAppNextを完全に終了して開き直してください。";
++    }
++    if ([lower containsString:@"-1001"] ||
++        [lower containsString:@"timed out"] ||
++        [text containsString:@"タイムアウト"]) {
++        return @"通信がタイムアウトしました。少し待ってから、もう一度だけ試してください。";
 +    }
 +    return text;
 +}
