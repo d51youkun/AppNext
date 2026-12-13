@@ -363,6 +363,399 @@ private func appNextCanOpen(scheme: String) -> Bool {
         '(livecontainer2/3 kept as legacy aliases)')
 
 
+
+def step_builtin_stikdebug(tree):
+    """AppNext2 built-in StikDebug (user instruction 2026-12-13).
+
+    「AppNext2にStikDebugを内蔵。(AppNextのAppNextStoreの位置に
+    StikDebugを内蔵」
+
+    The primary container shows the built-in store (AppNextStore)
+    as the top-left toolbar icon in My Apps. AppNext2 is generated
+    by archiveIPAWithBundleName:, which strips SideStoreApp, so
+    that slot fell back to a Help (?) button. StikDebugApp.framework
+    is already bundled in the host IPA (package.py) and survives
+    archiving, but nothing could launch it.
+
+    This mirrors the builtinSideStore guest path for a
+    builtinStikDebug guest, gated to the AppNext2 container
+    (appnext2 / legacy livecontainer2 scheme) only: primary and
+    AppNext3 keep their current behaviour. AppNext3 archives also
+    strip StikDebugApp so only AppNext2 carries it.
+
+    Existing AppNext2 installs run the old host code, so they must
+    be regenerated/reinstalled from the new primary to pick this
+    up; updating the primary alone does not change AppNext2.
+    """
+    # --- ObjC declarations -------------------------------------
+    utils_h = os.path.join(tree, 'LiveContainer', 'utils.h')
+    replace_in_file(utils_h, [
+        ('+ (bool)isSideStore;\n+ (bool)sideStoreExist;',
+         '+ (bool)isSideStore;\n+ (bool)sideStoreExist;\n'
+         '+ (bool)isBuiltinStikDebug;\n+ (bool)stikDebugExist;', 1),
+    ], 'builtin stikdebug declarations')
+
+    # --- Bootstrap: detection, selection, bundle/home paths ----
+    boot = os.path.join(tree, 'LiveContainer', 'LCBootstrap.m')
+    replace_in_file(boot, [
+        ('bool isSideStore = false;\nbool sideStoreExist = false;',
+         'bool isSideStore = false;\nbool sideStoreExist = false;\n'
+         '// AppNext2 built-in StikDebug guest (see transform.py\n'
+         '// step_builtin_stikdebug). isSideStore is also set for it\n'
+         '// so the certificate/JIT-less bypass and guest-switch\n'
+         '// semantics match the built-in store; this flag selects\n'
+         '// the StikDebug framework + home folder.\n'
+         'bool isBuiltinStikDebug = false;\n'
+         'bool stikDebugExist = false;', 1),
+        ("""+ (bool)sideStoreExist {
+    return sideStoreExist;
+}""",
+         """+ (bool)sideStoreExist {
+    return sideStoreExist;
+}
++ (bool)isBuiltinStikDebug {
+    return isBuiltinStikDebug;
+}
++ (bool)stikDebugExist {
+    return stikDebugExist;
+}""", 1),
+        # Guest bundle path: StikDebug framework instead of store.
+        ("""    NSString *bundlePath = 0;
+    if(!isSideStore) {
+        bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", docPath, selectedApp];
+    } else if (isLiveProcess) {
+        bundlePath = [[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"Frameworks/SideStoreApp.framework"] path];
+    } else {
+        bundlePath = [[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Frameworks/SideStoreApp.framework"] path];
+    }""",
+         """    NSString *bundlePath = 0;
+    if(!isSideStore) {
+        bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", docPath, selectedApp];
+    } else if (isLiveProcess) {
+        bundlePath = [[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByAppendingPathComponent:isBuiltinStikDebug ? @"Frameworks/StikDebugApp.framework" : @"Frameworks/SideStoreApp.framework"] path];
+    } else {
+        bundlePath = [[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:isBuiltinStikDebug ? @"Frameworks/StikDebugApp.framework" : @"Frameworks/SideStoreApp.framework"] path];
+    }""", 1),
+        # Guest home folder: Documents/StikDebug in AppNext2.
+        ("""    if(isSideStore) {
+        if(isLiveProcess) {
+            newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
+            [lcUserDefaults removeObjectForKey:@"specifiedSideStoreContainerPath"];
+        } else {
+            newHomePath = [docPath stringByAppendingPathComponent:@"SideStore"];
+        }
+    } else if (bookmarkURL) {""",
+         """    if(isSideStore) {
+        if(isLiveProcess) {
+            newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
+            [lcUserDefaults removeObjectForKey:@"specifiedSideStoreContainerPath"];
+            if(!newHomePath) {
+                newHomePath = [docPath stringByAppendingPathComponent:isBuiltinStikDebug ? @"StikDebug" : @"SideStore"];
+            }
+        } else {
+            newHomePath = [docPath stringByAppendingPathComponent:isBuiltinStikDebug ? @"StikDebug" : @"SideStore"];
+        }
+    } else if (bookmarkURL) {""", 1),
+        # Detection + selection, gated to AppNext2 only.
+        ("""    if([lcUserDefaults boolForKey:@"LCOpenSideStore"] || [selectedApp isEqualToString:@"builtinSideStore"]) {
+        if(sideStoreExist) {
+            isSideStore = true;
+        } else {
+            [lcUserDefaults setBool:NO forKey:@"LCOpenSideStore"];
+        }
+    }""",
+         """    if(isLiveProcess) {
+        stikDebugExist = [NSFileManager.defaultManager fileExistsAtPath:[lcMainBundle.bundlePath stringByAppendingPathComponent:@"../../Frameworks/StikDebugApp.framework"]];
+    } else {
+        stikDebugExist = [NSFileManager.defaultManager fileExistsAtPath:[lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/StikDebugApp.framework"]];
+    }
+
+    if([lcUserDefaults boolForKey:@"LCOpenSideStore"] || [selectedApp isEqualToString:@"builtinSideStore"]) {
+        if(sideStoreExist) {
+            isSideStore = true;
+        } else {
+            [lcUserDefaults setBool:NO forKey:@"LCOpenSideStore"];
+        }
+    }
+
+    // AppNext2 only: the built-in StikDebug takes the place the
+    // built-in store has in the primary container. Primary and
+    // AppNext3 never select it.
+    if([selectedApp isEqualToString:@"builtinStikDebug"] && stikDebugExist) {
+        NSString *hostScheme = isLiveProcess ? [lcUserDefaults stringForKey:@"hostUrlScheme"] : lcAppUrlScheme;
+        if([hostScheme isEqualToString:@"appnext2"] || [hostScheme isEqualToString:@"livecontainer2"]) {
+            isSideStore = true;
+            isBuiltinStikDebug = true;
+        }
+    }""", 1),
+    ], 'builtin stikdebug bootstrap')
+
+    # --- LiveProcess: container bookmark for multitask ---------
+    liveprocess = os.path.join(tree, 'LiveProcess', 'main.m')
+    replace_in_file(liveprocess, [
+        ("""    if ([appInfo[@"selected"] isEqualToString:@"builtinSideStore"]) {""",
+         """    if ([appInfo[@"selected"] isEqualToString:@"builtinStikDebug"]) {
+        if(access && bookmarkedUrls.count > 0) {
+            [lcUserDefaults setObject:bookmarkedUrls.firstObject.path forKey:@"specifiedSideStoreContainerPath"];
+        }
+    }
+
+    if ([appInfo[@"selected"] isEqualToString:@"builtinSideStore"]) {""", 1),
+    ], 'builtin stikdebug liveprocess')
+
+    # --- Archive generation: only AppNext2 keeps StikDebug -----
+    lcutils_m = os.path.join(tree, 'LiveContainerSwiftUI',
+                             'Utilities', 'LCUtils.m')
+    replace_in_file(lcutils_m, [
+        ("""    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStoreApp.framework"] error:nil];""",
+         """    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStoreApp.framework"] error:nil];
+    // AppNext2 carries the built-in StikDebug in the slot the
+    // built-in store has in the primary container; AppNext3 (and
+    // any other generated container) strips it like the store.
+    if(![newBundleName isEqualToString:@"AppNext2"] && ![newBundleName isEqualToString:@"LiveContainer2"]) {
+        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/StikDebugApp.framework"] error:nil];
+    }""", 1),
+    ], 'builtin stikdebug archive')
+
+    # --- Swift: BuiltInStikDebugAppInfo ------------------------
+    builtin_info = os.path.join(tree, 'LiveContainerSwiftUI',
+                                'Models',
+                                'BuiltInSideStoreAppInfo.swift')
+    text = open(builtin_info, encoding='utf-8').read()
+    if 'BuiltInStikDebugAppInfo' in text:
+        fail('BuiltInStikDebugAppInfo already present; upstream drift?')
+    text += """
+// AppNext2 built-in StikDebug: same guest-framework shape as the
+// built-in store above, pointing at the bundled StikDebugApp
+// framework. Only surfaced in the AppNext2 container (see
+// LCUtils.builtinStikDebugAvailable).
+final class BuiltInStikDebugAppInfo : LCAppInfo {
+    static let shared = BuiltInStikDebugAppInfo()
+
+    private override init() {
+        super.init(bundlePath: Bundle.main.bundleURL.appendingPathComponent("Frameworks/StikDebugApp.framework").path)
+    }
+
+    override func iconIsDarkIcon(_ isDarkIcon: Bool) -> UIImage! {
+        if isDarkIcon {
+            if let cachedIconDark {
+                return cachedIconDark
+            }
+        } else {
+            if let cachedIcon {
+                return cachedIcon
+            }
+        }
+        guard let iconCacheUrl = ensureAndGetIconCacheFolder() else {
+            return nil;
+        }
+        let cachedIconURL = iconCacheUrl.appendingPathComponent(
+            isDarkIcon ? "LCAppIconDark.png" : "LCAppIconLight.png")
+        var ans: UIImage? = nil
+        if(FileManager.default.fileExists(atPath: cachedIconURL.path)) {
+            ans = UIImage(contentsOfFile: cachedIconURL.path)
+        }
+        if let ans {
+            return ans
+        }
+        ans = UIImage.generateIcon(forBundleURL: URL(fileURLWithPath: bundlePath()), style: isDarkIcon ? .Dark : .Light, hasBorder: true)
+        if let ans {
+            saveCGImage(ans.cgImage, cachedIconURL)
+        }
+        if isDarkIcon {
+            cachedIconDark = ans
+        } else {
+            cachedIcon = ans
+        }
+        return ans;
+    }
+
+    override var lastLaunched: Date!{
+        get {
+            return nil
+        }
+        set {
+
+        }
+    }
+
+    private func ensureAndGetIconCacheFolder() -> URL? {
+        let directory = LCPath.docPath
+            .appendingPathComponent("StikDebug/Library/Caches", isDirectory: true)
+            .appendingPathComponent("BuiltInStikDebugIconCache", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: directory.path) {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                return nil
+            }
+        }
+        return directory
+    }
+}
+"""
+    open(builtin_info, 'w', encoding='utf-8').write(text)
+    log('  builtin stikdebug: BuiltInStikDebugAppInfo installed')
+
+    # --- Swift: container folder -------------------------------
+    container = os.path.join(tree, 'LiveContainerSwiftUI',
+                             'Models', 'LCContainer.swift')
+    replace_in_file(container, [
+        ("""            if self is BuiltInSideStoreAppInfo {
+                let container = LCContainer(folderName: "", name: "SideStore", isShared: false)
+                container.resolvedContainerURL = LCPath.docPath.appendingPathComponent("SideStore")
+                return [container]
+            }""",
+         """            if self is BuiltInSideStoreAppInfo {
+                let container = LCContainer(folderName: "", name: "SideStore", isShared: false)
+                container.resolvedContainerURL = LCPath.docPath.appendingPathComponent("SideStore")
+                return [container]
+            }
+            if self is BuiltInStikDebugAppInfo {
+                let container = LCContainer(folderName: "", name: "StikDebug", isShared: false)
+                container.resolvedContainerURL = LCPath.docPath.appendingPathComponent("StikDebug")
+                return [container]
+            }""", 1),
+    ], 'builtin stikdebug container')
+
+    # --- Swift: open helper + JIT-enabler fallback -------------
+    ext = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                       'LCUtilsExtensions.swift')
+    replace_in_file(ext, [
+        ("""    static func openSideStore(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
+        let sideStoreApp = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared, delegate: delegate)
+        
+        Task {
+            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+        }
+    }""",
+         """    static func openSideStore(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
+        let sideStoreApp = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared, delegate: delegate)
+
+        Task {
+            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+        }
+    }
+
+    // AppNext2 built-in StikDebug: available only in the second
+    // container, where it takes the built-in store's slot.
+    static var builtinStikDebugAvailable: Bool {
+        guard UserDefaults.stikDebugExist() else {
+            return false
+        }
+        let scheme = LCUtils.appUrlScheme()?.lowercased()
+        return scheme == "appnext2" || scheme == "livecontainer2"
+    }
+
+    static func openStikDebug(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
+        let stikDebugApp = LCAppModel(appInfo: BuiltInStikDebugAppInfo.shared, delegate: delegate)
+
+        Task {
+            try await stikDebugApp.runApp(bundleIdOverride: "builtinStikDebug", urlStr: urlStr)
+        }
+    }""", 1),
+        # JIT enabler: no shared StikDebug guest installed, but
+        # AppNext2 carries one built in -- route stikjit:// there.
+        ("""                guard let appToLaunch else {
+                    onServerMessage?("StikDebugがAppNextにインストールされていません。")
+                    return false
+                }""",
+         """                guard let appToLaunch else {
+                    // AppNext2 has StikDebug built in (the slot the
+                    // built-in store has in the primary container).
+                    if let appNext2URL = URL(string: "appnext2://open-url?url=\\(encodedStr)"),
+                       UIApplication.shared.canOpenURL(appNext2URL) {
+                        onServerMessage?("JITの取得はAppNext2の内蔵StikDebugで続行されます。")
+                        await UIApplication.shared.open(appNext2URL)
+                        return false
+                    }
+                    onServerMessage?("StikDebugがAppNextにインストールされていません。AppNext2をインストールすると内蔵StikDebugが使えます。")
+                    return false
+                }""", 1),
+    ], 'builtin stikdebug open/jit fallback')
+
+    # --- Swift: app-list toolbar, deep link, stikjit:// --------
+    applist = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                           'AppList', 'LCAppListView.swift')
+    replace_in_file(applist, [
+        ("""                ToolbarItem(placement: .topBarLeading) {
+                    if(UserDefaults.sideStoreExist()) {
+                        Button {
+                            LCUtils.openSideStore(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
+
+                        }
+                    } else {""",
+         """                ToolbarItem(placement: .topBarLeading) {
+                    if(UserDefaults.sideStoreExist()) {
+                        Button {
+                            LCUtils.openSideStore(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
+
+                        }
+                    } else if(LCUtils.builtinStikDebugAvailable) {
+                        // AppNext2: built-in StikDebug in the slot
+                        // the built-in store has in the primary.
+                        Button {
+                            LCUtils.openStikDebug(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
+
+                        }
+                        .accessibilityLabel("AppNext2内蔵StikDebug")
+                    } else {""", 1),
+        ("""        if appFound == nil && bundleId == "builtinSideStore" {
+            appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
+        }""",
+         """        if appFound == nil && bundleId == "builtinSideStore" {
+            appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
+        }
+
+        if appFound == nil && bundleId == "builtinStikDebug"
+            && LCUtils.builtinStikDebugAvailable {
+            appFound = LCAppModel(appInfo: BuiltInStikDebugAppInfo.shared)
+        }""", 1),
+        ("""        if url.scheme == "sidestore" && UserDefaults.sideStoreExist() {
+            UserDefaults.standard.setValue(url.absoluteString, forKey: "launchAppUrlScheme")
+            LCUtils.openSideStore(delegate: self)
+            return
+        }""",
+         """        if url.scheme == "sidestore" && UserDefaults.sideStoreExist() {
+            UserDefaults.standard.setValue(url.absoluteString, forKey: "launchAppUrlScheme")
+            LCUtils.openSideStore(delegate: self)
+            return
+        }
+
+        if url.scheme == "stikjit" && LCUtils.builtinStikDebugAvailable {
+            UserDefaults.standard.setValue(url.absoluteString, forKey: "launchAppUrlScheme")
+            LCUtils.openStikDebug(delegate: self, urlStr: url.absoluteString)
+            return
+        }""", 1),
+        # open-url stikjit:// forwarded from the primary container.
+        ("""            guard let appToLaunch = appToLaunch else {
+                errorInfo = "lc.appList.schemeCannotOpenError %@".localizeWithFormat(urlToOpen.scheme!)
+                errorShow = true
+                return
+            }""",
+         """            guard let appToLaunch = appToLaunch else {
+                if urlToOpen.scheme == "stikjit"
+                    && LCUtils.builtinStikDebugAvailable {
+                    LCUtils.openStikDebug(delegate: self, urlStr: urlToOpen.url!.absoluteString)
+                    return
+                }
+                errorInfo = "lc.appList.schemeCannotOpenError %@".localizeWithFormat(urlToOpen.scheme!)
+                errorShow = true
+                return
+            }""", 1),
+    ], 'builtin stikdebug app list')
+    log('  builtin stikdebug: AppNext2 toolbar/deep-link/JIT routing')
+
+
 def step_hostsign(tree, hostsign_dir):
     if not hostsign_dir:
         fail('--hostsign is required')
@@ -421,18 +814,22 @@ def step_hostsign(tree, hostsign_dir):
                            'LCTabView.swift')
     tweaks_anchor = """            if DataManager.shared.model.multiLCStatus != 2 {
                 LCTweaksView()"""
-    # Updates tab also in AppNext2/3 containers (multiLCStatus == 2):
-    # hiding it there made the second container unrecognized for
-    # update checks.
-    updates_tab = """            AppNextUpdatesView()
-                .tabItem {
-                    Label("アップデート", systemImage: "arrow.down.circle")
-                }
-                .tag(LCTabIdentifier.updates)
+    # Updates tab is primary-only: user instruction 2026-12-13
+    # 「Appnext2、3は、アップデートタブなくていい」. (1.3.8 made
+    # it always-visible for AppNext2 recognition; recognition is
+    # handled by the scheme fixes, so gate it back to the primary
+    # container like Sources/Tweaks.)
+    updates_tab = """            if DataManager.shared.model.multiLCStatus != 2 {
+                AppNextUpdatesView()
+                    .tabItem {
+                        Label("アップデート", systemImage: "arrow.down.circle")
+                    }
+                    .tag(LCTabIdentifier.updates)
+            }
 """ + tweaks_anchor
     replace_in_file(tabview, [(tweaks_anchor, updates_tab, 1)],
                     'updates tab')
-    log('  updates tab installed (between apps and tweaks)')
+    log('  updates tab installed (primary only, between apps and tweaks)')
 
     # AppNext 1.4.0: JIT auto-enable on launch after the first
     # successful manual enable (「JITを1度有効化したら次から自動に」).
@@ -849,6 +1246,7 @@ def main():
     args = ap.parse_args()
     step_patch(args.tree, args.patch)
     step_multi_container(args.tree)
+    step_builtin_stikdebug(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
