@@ -642,7 +642,7 @@ def step_widget_and_intents(app, sidestore_app, ldid, adhoc_ent):
     log('  intents: SideStore RefreshAll/ViewApp definitions installed')
 
 
-def step_stikdebug(app, stikdebug_app, dylibify, ldid, lcappinfo):
+def step_stikdebug(app, stikdebug_app, assets, dylibify, ldid, lcappinfo):
     dst = os.path.join(app, 'Frameworks', 'StikDebugApp.framework')
     dylibify_convert(stikdebug_app, dst, dylibify, ldid, 'StikDebug')
     plugins = os.path.join(dst, 'PlugIns')
@@ -650,6 +650,44 @@ def step_stikdebug(app, stikdebug_app, dylibify, ldid, lcappinfo):
         shutil.rmtree(plugins)
     if lcappinfo and os.path.exists(lcappinfo):
         shutil.copyfile(lcappinfo, os.path.join(dst, 'LCAppInfo.plist'))
+    # Japanese localization (user instruction 2026-12-13:
+    # 「せっかくだしStikDebug日本語に。」). StikDebug ships en +
+    # zh-Hans Localizable.strings (333 keys); install a full ja
+    # table covering every en key, plus ja InfoPlist.strings for
+    # the usage descriptions. Hardcoded log/error strings inside
+    # the binary are not in the table and stay as-is.
+    ja_dir = os.path.join(dst, 'ja.lproj')
+    os.makedirs(ja_dir, exist_ok=True)
+    shutil.copyfile(os.path.join(assets, 'ja',
+                                 'stikdebug-Localizable.strings'),
+                    os.path.join(ja_dir, 'Localizable.strings'))
+    with open(os.path.join(ja_dir, 'InfoPlist.strings'), 'w',
+              encoding='utf-8') as f:
+        f.write('/* StikDebug - Japanese InfoPlist (AppNext) */\n\n')
+        f.write('"NSLocalNetworkUsageDescription" = "StikDebugは、'
+                'デバイスライブラリに追加した対象へ接続するため、'
+                'ローカルネットワーク上のデバイスへのアクセスを'
+                '必要とします。";\n')
+        f.write('"NSLocationAlwaysAndWhenInUseUsageDescription" = '
+                '"StikDebugは、バックグラウンドで動作を続けJIT接続を'
+                '維持するために位置情報を使用します。";\n')
+        f.write('"NSLocationWhenInUseUsageDescription" = '
+                '"StikDebugは、バックグラウンドで動作を続けJIT接続を'
+                '維持するために位置情報を使用します。";\n')
+    info_p = os.path.join(dst, 'Info.plist')
+    info = load_plist(info_p)
+    info['NSLocalNetworkUsageDescription'] = (
+        'StikDebugは、デバイスライブラリに追加した対象へ接続する'
+        'ため、ローカルネットワーク上のデバイスへのアクセスを'
+        '必要とします。')
+    info['NSLocationAlwaysAndWhenInUseUsageDescription'] = (
+        'StikDebugは、バックグラウンドで動作を続けJIT接続を維持'
+        'するために位置情報を使用します。')
+    info['NSLocationWhenInUseUsageDescription'] = (
+        'StikDebugは、バックグラウンドで動作を続けJIT接続を維持'
+        'するために位置情報を使用します。')
+    save_plist(info, info_p)
+    log('  StikDebug ja.lproj: Localizable + InfoPlist installed')
     n = 0
     for dirpath, _d, files in os.walk(dst):
         for fn in files:
@@ -907,8 +945,8 @@ def main():
                args.ldid, args.lcappinfo)
     step_widget_and_intents(app, args.sidestore_app, args.ldid,
                             args.widget_ent)
-    step_stikdebug(app, args.stikdebug_app, args.dylibify, args.ldid,
-                   args.lcappinfo)
+    step_stikdebug(app, args.stikdebug_app, args.assets, args.dylibify,
+                   args.ldid, args.lcappinfo)
     step_openssl(app, args.ldid)
     step_jit_framework(app)
     assert_host_deps_resolvable(app)
