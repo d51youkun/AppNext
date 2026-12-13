@@ -88,7 +88,14 @@ private final class ProgressSink: @unchecked Sendable {
         return nil
     }
 
-    func log(_ message: String) {
+    func log(_ rawMessage: String) {
+        // Raw attach_response register dumps filled the JIT
+        // screen (2026-12-13 video); forward one short line.
+        let message = rawMessage.contains("attach_response")
+            ? "デバッガが接続しました（attach_response）"
+            : rawMessage.count > 160
+                ? String(rawMessage.prefix(160)) + "…"
+                : rawMessage
         // A dropped debug connection ("send_command: NotConnected")
         // never recovers inside this run: the script keeps
         // handling phantom signals with null registers (2026-12-13
