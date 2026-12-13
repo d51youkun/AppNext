@@ -1038,8 +1038,122 @@ def step_display_names(tree):
           ('displayName: "SideStore",',
            'displayName: "AppNextStore",', 1)]),
     ]
+
+    # Brand/English sweep (2026-12-13): user-visible literals that
+    # survived the earlier rebrand. Functional identifiers untouched.
+    edits += [
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'Settings',
+                      'LCSettingsView.swift'),
+         [('case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"',
+           'case .StikJITLC: "StikDebug（別のAppNext／マルチタスク）"', 1),
+          ('case .StosDebugLC: "StosDebug (Another LiveContainer/Multitask)"',
+           'case .StosDebugLC: "StosDebug（別のAppNext／マルチタスク）"', 1),
+          ('case .SideJITServer: "SideJITServer/JITStreamer 2.0"',
+           'case .SideJITServer: "NextJITServer/JITStreamer 2.0"', 1),
+          ('Text("Ignore JIT on Launching App")',
+           'Text("アプリ起動時のJITを無視")', 1),
+          ('Text("Keep Selected App when Quit")',
+           'Text("終了時に選択中のアプリを保持")', 1),
+          ('Text("Wait For Debugger")', 'Text("デバッガを待つ")', 1),
+          ('Text("Allow Private Data access from LiveProcess")',
+           'Text("LiveProcessからのプライベートデータアクセスを許可")', 1),
+          ('Text("Disable LiveProcess watchdog termination")',
+           'Text("LiveProcessのウォッチドッグ終了を無効化")', 1),
+          ('Text("Export Cert")', 'Text("証明書を書き出す")', 1),
+          ('Text("Export Dyld")', 'Text("Dyldを書き出す")', 1),
+          ('Text("Export Main Bundle")',
+           'Text("メインバンドルを書き出す")', 1),
+          ('Text("Reset Symbol Offsets")',
+           'Text("シンボルオフセットをリセット")', 1),
+          ('Text("Show FLEX Overlay")', 'Text("FLEXオーバーレイを表示")', 1),
+          ('Text("Developer Settings")', 'Text("開発者設定")', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'AppList',
+                      'LCAppListView.swift'),
+         [('Button("Help", systemImage: "questionmark")',
+           'Button("ヘルプ", systemImage: "questionmark")', 1),
+          ('Picker("Sort by", selection:', 'Picker("並び替え", selection:', 1),
+          ('Label("Sort by", systemImage:', 'Label("並び替え", systemImage:', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'AppList',
+                      'AppSettings', 'LCAppSettingsView.swift'),
+         [('Text("No file selected")', 'Text("ファイルが選択されていません")', 1)]),
+        (os.path.join(tree, 'ShareExtension',
+                      'ShareExtensionViews.swift'),
+         [('.navigationTitle(Text("LiveContainer"))',
+           '.navigationTitle(Text("AppNext"))', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'Settings',
+                      'LCJITLessDiagnoseView.swift'),
+         [('.navigationTitle(isLiveProcess ? "LiveProcess Entitlements" : "LiveContainer Entitlements")',
+           '.navigationTitle(isLiveProcess ? "LiveProcessのエンタイトルメント" : "AppNextのエンタイトルメント")', 1),
+          ('Text("LiveContainer Entitlements".loc)',
+           'Text("AppNextのエンタイトルメント")', 1),
+          ('Text("LiveProcess Entitlements".loc)',
+           'Text("LiveProcessのエンタイトルメント")', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Views', 'Settings',
+                      'DataManagement', 'LCDataManagementView.swift'),
+         [('desc: "LiveContainer Bundle"', 'desc: "AppNextバンドル"', 1)]),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                      'LCUtilsExtensions.swift'),
+         [('onServerMessage?("JIT acquisition will continue in StosDebug.")',
+           'onServerMessage?("JITの取得はStosDebugで続行されます。")', 1),
+          ('onServerMessage?("JIT acquisition will continue in StikDebug.")',
+           'onServerMessage?("JITの取得はStikDebugで続行されます。")', 1),
+          ('onServerMessage?("JIT acquisition will continue in the default browser.")',
+           'onServerMessage?("JITの取得はデフォルトブラウザで続行されます。")', 1),
+          ('onServerMessage?("Unable to get App Name, Please try again.")',
+           'onServerMessage?("アプリ名を取得できませんでした。もう一度お試しください。")', 1),
+          ('onServerMessage?("Checking mount status...")',
+           'onServerMessage?("マウント状態を確認しています…")', 1),
+          ('onServerMessage?("Your device is currently mounting the developer disk image. Leave your device on and connected. Once this finishes, you can run JitStreamer again.")',
+           'onServerMessage?("デバイスは現在、開発者ディスクイメージをマウントしています。デバイスの電源を入れたまま接続し、完了したらJitStreamerを再度実行してください。")', 1)]),
+    ]
+    # Repeated / interpolated server messages.
+    lcutils = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                           'LCUtilsExtensions.swift')
+    replace_in_file(lcutils, [
+        ('onServerMessage?("Please make sure the VPN is connected if the server is not in your local network.")',
+         'onServerMessage?("サーバーがローカルネットワーク内にない場合は、VPNが接続されていることを確認してください。")', 2),
+        ('"Contacting SideJITServer at ', '"NextJITServerに接続しています: ', 1),
+        ('"Failed to contact SideJITServer: ', '"NextJITServerへの接続に失敗しました: ', 1),
+        ('"Contacting JitStreamer-EB server at ', '"JitStreamer-EBサーバーに接続しています: ', 1),
+        ('"Failed to contact JitStreamer-EB server: ', '"JitStreamer-EBサーバーへの接続に失敗しました: ', 1),
+        ('"Mounting failed with unknown error."', '"不明なエラーでマウントに失敗しました。"', 1),
+        ('"Check \\(JITStresmerEBAddress)/mount_status for mounting status."',
+         '"マウント状態は \\(JITStresmerEBAddress)/mount_status で確認してください。"', 1),
+    ], 'display names server messages')
+    # LaunchAppExtension shortcut description/errors (visible in
+    # Shortcuts). Brand names replaced, text Japanese.
+    launch = os.path.join(tree, 'LaunchAppExtension',
+                          'LaunchAppIntent.swift')
+    if os.path.exists(launch):
+        text = open(launch, encoding='utf-8').read()
+        pairs = [
+            ('static var title: LocalizedStringResource { "Launch App" }',
+             'static var title: LocalizedStringResource { "アプリを起動" }'),
+            ('@Parameter(title: "Launch URL")',
+             '@Parameter(title: "起動URL")'),
+            ('This action directly launches an app in normal mode in LiveContainer. To get the launch URL, open LiveContainer, hold the app, tap \\"Add to Home Screen\\" -> \\"Copy Launch URL\\"',
+             'このアクションは、AppNextで通常モードのアプリを直接起動します。起動URLを取得するには、AppNextを開いてアプリを長押しし、「ホーム画面に追加」→「起動URLをコピー」をタップしてください。'),
+            ('Failed to start extension \\(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use SideStore, choose \\"Keep App Extensions (Use Main Profile)\\". If you use Impactor, choose \\"Only Register Main Bundle\\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.',
+             '拡張の起動に失敗しました（\\(error)）。「アプリを起動」ショートカットを使うには、LaunchAppExtensionとShareExtensionを含めてAppNextを再インストールしてください。署名時はすべてのアプリ拡張を保持し、削除しないでください。'),
+            ('lcSharedDefaults failed to initialize, because no app group was found. Did you sign LiveContainer correctly?',
+             'アプリグループが見つからないため初期化に失敗しました。AppNextが正しく署名されているか確認してください。'),
+        ]
+        for old, new in pairs:
+            if text.count(old) != 1:
+                fail(f'LaunchAppIntent brand text count '
+                     f'{text.count(old)} != 1 for {old[:40]!r}')
+            text = text.replace(old, new)
+        open(launch, 'w', encoding='utf-8').write(text)
+        log('  display names: LaunchAppIntent shortcut text Japanese')
     for path, pairs in edits:
         replace_in_file(path, pairs, 'display names')
+
+
+JA_OVERRIDE = {
+    'lc.helpView.title': 'AppNextの使いかた',
+    'lc.helpView.text1': '設定でJITレスモードを設定して、JITなしでAppNextを使用します。\n\n**JITレスモードを有効化する際に問題がある場合は、設定内のJITレス診断ページを確認してください。**\n\nアプリをインストールするには、｢＋｣ ボタンを押してください。\n\nアプリ固有の設定、修正、ホーム画面にアプリを追加するには、アプリを長押ししてください。',
+    'lc.helpView.text2': '一般的な問題は[AppNext FAQ](https://appnext.by-youhei.workers.dev/faq/)を確認してください。\n\nバグや互換性の問題が発生した場合は[GitHub Issues](https://github.com/d51youkun/AppNext/issues)に報告してください。',
+}
 
 
 def step_xcstrings(tree):
@@ -1065,6 +1179,9 @@ def step_xcstrings(tree):
                     if new != unit['value']:
                         unit['value'] = new
                         rebranded += 1
+        if key in JA_OVERRIDE:
+            locs['ja'] = {'stringUnit': {'state': 'translated',
+                                         'value': JA_OVERRIDE[key]}}
         if key in JA_FILL and 'ja' not in locs:
             locs['ja'] = {'stringUnit': {'state': 'translated',
                                          'value': JA_FILL[key]}}
@@ -1143,6 +1260,24 @@ def step_host_plist_and_settings(tree):
         fail('host Info.plist: CFBundleExecutable is not the upstream '
              'executable name LiveContainer; refusing to ship an IPA '
              'whose CFBundleExecutable does not match the real file')
+
+    # Permission usage descriptions -> Japanese (host + LiveProcess).
+    # The guest-app wording is kept, just in Japanese.
+    for rel in (('LiveContainer', 'Info.plist'),
+                ('LiveContainer.xcodeproj', 'project.pbxproj'),
+                ('LiveProcess', 'Info.plist')):
+        pp = os.path.join(tree, *rel)
+        if not os.path.exists(pp):
+            continue
+        text = open(pp, encoding='utf-8').read()
+        n = text.count('The guest app is requesting for this permission.')
+        if n < 3:
+            fail(f'{pp}: usage description count {n} < 3 (drift?)')
+        text = text.replace(
+            'The guest app is requesting for this permission.',
+            'ゲストアプリがこの許可をリクエストしています。')
+        open(pp, 'w', encoding='utf-8').write(text)
+        log(f'  usage descriptions Japanese in {"/".join(rel)} x{n}')
     root = os.path.join(tree, 'Resources', 'Settings.bundle', 'Root.plist')
     if os.path.exists(root):
         text = open(root, encoding='utf-8').read()
