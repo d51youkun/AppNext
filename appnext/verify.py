@@ -543,8 +543,10 @@ def main():
           'JITレスに1タップで配置'.encode('utf-8') in lcsui
           or 'JITレスに1タップで配置'.encode('utf-16-le') in lcsui)
     check('built-in JIT one-tap UI trace',
-          'JITを有効化（1タップ）'.encode('utf-8') in lcsui
-          or 'JITを有効化（1タップ）'.encode('utf-16-le') in lcsui)
+          'JITを有効化（デバッガ接続・ゲスト起動待ち）'.encode('utf-8')
+          in lcsui
+          or 'JITを有効化（デバッガ接続・ゲスト起動待ち）'
+          .encode('utf-16-le') in lcsui)
     check('JIT auto-enable trace',
           '次回起動時から自動でJITを有効化'.encode('utf-8') in lcsui
           or '次回起動時から自動でJITを有効化'.encode('utf-16-le')
