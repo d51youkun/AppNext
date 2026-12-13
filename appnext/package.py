@@ -785,6 +785,14 @@ def step_intents_ja(app):
                         separators=(',', ':')).encode('utf-8'))
                     total += counter[0]
                     seen.add('extract.actionsdata')
+    # Guest bundles carry their own CodeResources; rewriting their
+    # intent files invalidates it, so regenerate after the rewrite.
+    for rel, label in (('Frameworks/SideStoreApp.framework', 'store'),
+                       ('Frameworks/StikDebugApp.framework', 'StikDebug'),
+                       ('PlugIns/LiveWidgetExtension.appex', 'widget')):
+        guest = os.path.join(app, rel)
+        if os.path.isdir(guest):
+            regenerate_cr_generic(guest, label + ' framework')
     if total < 40 or 'extract.actionsdata' not in seen:
         fail(f'intent Japanese rewrite count suspiciously low: '
              f'{total} in {sorted(seen)} (upstream drift?)')
