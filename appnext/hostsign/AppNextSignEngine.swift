@@ -324,6 +324,10 @@ final class AppNextSignEngine: ObservableObject {
             || lower.contains("<html") {
             return "Appleのサインインサーバーが応答を返しませんでした（503）。少し待ってから、AppNextStoreでもう一度だけサインインを試してください"
         }
+        if lower.contains("-1001") || lower.contains("timed out")
+            || text.contains("タイムアウト") {
+            return "通信がタイムアウトしました。少し待ってから、もう一度だけ試してください"
+        }
         return text
     }
 
