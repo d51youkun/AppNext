@@ -495,6 +495,10 @@ def main():
           and (host_info.get('UIApplicationSceneManifest') or {})
               .get('UIApplicationSupportsMultipleScenes') is True
           and host_info.get('UIRequiresFullScreen') is not True)
+    # 1.4.6 multitask bookmark crash fix: built-in guests bookmark
+    # their home folder; nil bookmarks are skipped with this trace.
+    check('multitask bookmark crash fix trace',
+          b'AppNextMultitaskBookmarkSkipped' in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
