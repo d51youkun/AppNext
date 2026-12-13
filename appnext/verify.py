@@ -605,6 +605,16 @@ def main():
     check('JIT script assignment trace',
           '対象ゲストに割り当て'.encode('utf-8') in lcsui
           or '対象ゲストに割り当て'.encode('utf-16-le') in lcsui)
+    check('JIT signed-only target trace',
+          '署名して入れたアプリ'.encode('utf-8') in lcsui
+          or '署名して入れたアプリ'.encode('utf-16-le') in lcsui)
+    check('JIT trust guidance trace',
+          '信頼の通知が来ないとき'.encode('utf-8') in lcsui
+          or '信頼の通知が来ないとき'.encode('utf-16-le') in lcsui)
+    check('JIT no installed-guest target trace',
+          '対象ゲスト: インストール済み'.encode('utf-8') not in lcsui
+          and '対象ゲスト: インストール済み'.encode('utf-16-le')
+          not in lcsui)
     check('JIT Mac companion guidance trace',
           'MacのAppNext Loader'.encode('utf-8') in lcsui
           or 'MacのAppNext Loader'.encode('utf-16-le') in lcsui)
