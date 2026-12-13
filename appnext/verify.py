@@ -544,6 +544,12 @@ def main():
     check('Sources title JA trace',
           'ソース'.encode('utf-8') in support
           or 'ソース'.encode('utf-16-le') in support)
+    # 1.4.8 session-expired / 503 friendly auth error + anisette
+    # re-seed (marker 2) trace in the store support framework.
+    check('friendly auth error trace',
+          ('セッションが切れました'.encode('utf-8') in support
+           or 'セッションが切れました'.encode('utf-16-le') in support)
+          and b'hook_alertControllerWithTitle' in support)
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
                  'LiveContainerSwiftUI')
