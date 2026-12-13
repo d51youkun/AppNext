@@ -21,7 +21,9 @@
 //    request:  {"command":"prepare"|"enable"|"reset",
 //               "targetPID":123,                  // enable only
 //               "pairingDataBase64":"...",        // prepare/enable
-//               "forceScript":false}              // enable only
+//               "forceScript":false,              // enable only
+//               "scriptBase64":"..."}             // enable only,
+//             guest's own JIT launch script; absent = universal
 //    progress: {"type":"stage","stage":"checkingReachability"}
 //              {"type":"stage","stage":"downloadingDDI",
 //               "fraction":0.5,"status":"..."}
@@ -72,6 +74,7 @@ private final class ProgressSink: @unchecked Sendable {
     // instead of letting it spin (and never auto-retry into it).
     private var suppressed: [String: Int] = [:]
     private var registerFailures = 0
+    private var notConnected = 0
     private var loopReported = false
     private var lastSummaryAt = Date.distantPast
 
@@ -86,6 +89,22 @@ private final class ProgressSink: @unchecked Sendable {
     }
 
     func log(_ message: String) {
+        // A dropped debug connection ("send_command: NotConnected")
+        // never recovers inside this run: the script keeps
+        // handling phantom signals with null registers (2026-12-13
+        // video). Report it early so the host stops the helper
+        // and the user can retry with a guest actually starting,
+        // instead of waiting for 500 register failures.
+        if message.contains("NotConnected") {
+            notConnected += 1
+            if notConnected >= 10, !loopReported {
+                loopReported = true
+                send(["type": "loopDetected",
+                      "failures": registerFailures,
+                      "reason": "notConnected"])
+                return
+            }
+        }
         guard let key = repetitionKey(message) else {
             send(["type": "log", "message": message])
             return
@@ -211,17 +230,34 @@ private func runAvailable(request: [String: Any],
                 let forceScript =
                     (request["forceScript"] as? NSNumber)?.boolValue
                     ?? false
-                // Exactly one developer-configured script: the
-                // universal protocol. LiveContainer guests that
-                // implement the brk protocol (Resources/universal.js
-                // is the script LC already ships for StikDebug) are
-                // served by it; arbitrary guests cannot be retrofitted
-                // on TXM hardware. Never expose script choice in UI.
+                // Script choice follows the guest, exactly like
+                // the StikDebug flow: the guest's configured JIT
+                // launch script (base64, as LiveContainer stores
+                // it) when present, otherwise the universal
+                // protocol. Running universal against an idle host
+                // with no guest allocator answering the brk
+                // protocol never completes on TXM hardware
+                // (2026-12-13 video), so timing (guest starting)
+                // and the matching script both matter.
+                let script: StikJIT.Script
+                if let base64 = request["scriptBase64"] as? String,
+                   !base64.isEmpty {
+                    guard let data = Data(base64Encoded: base64),
+                          String(data: data, encoding: .utf8) != nil
+                    else {
+                        throw HelperError(
+                            message: "JIT起動スクリプトが不正です。"
+                                + "アプリ設定で選び直してください")
+                    }
+                    script = .customBase64(base64)
+                } else {
+                    script = .universal
+                }
                 try StikJIT.enableJIT(
                     targetPID: pid,
                     pairingFile: pairingURL,
                     ddiPaths: ddiPaths(),
-                    script: .universal,
+                    script: script,
                     forceScript: forceScript,
                     preparationProgress: { stage in
                         report(stage, sink: sink)
