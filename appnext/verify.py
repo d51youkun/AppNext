@@ -93,21 +93,6 @@ def main():
           'com.apple.itunes.ipa' in doc_utis, str(sorted(doc_utis)))
     check('local network usage description present',
           bool(info.get('NSLocalNetworkUsageDescription')))
-    # Mic/camera TCC (2026-12-13): host + LiveProcess (multitask
-    # guest process) must both carry Japanese usage descriptions,
-    # or a guest call fails instead of prompting.
-    check('host mic/camera usage descriptions ja',
-          'マイク' in str(info.get('NSMicrophoneUsageDescription'))
-          and 'カメラ' in str(info.get('NSCameraUsageDescription')),
-          str(info.get('NSMicrophoneUsageDescription')))
-    lp_info = plist('PlugIns/LiveProcess.appex/Info.plist')
-    check('LiveProcess mic/camera usage descriptions ja',
-          'マイク' in str(lp_info.get('NSMicrophoneUsageDescription'))
-          and 'カメラ' in str(lp_info.get('NSCameraUsageDescription'))
-          and bool(lp_info.get('NSPhotoLibraryUsageDescription'))
-          and bool(lp_info.get(
-              'NSLocationWhenInUseUsageDescription')),
-          str(lp_info.get('NSMicrophoneUsageDescription')))
     check('remotepairing bonjour services declared',
           '_remotepairing._tcp' in info.get('NSBonjourServices', []),
           str(info.get('NSBonjourServices')))
@@ -495,51 +480,10 @@ def main():
           str(ja_stik.count('" = "')))
     check('builtin stikdebug trace',
           b'StikDebugApp.framework' in swiftui
-          and ('内蔵StikDebug'.encode() in swiftui
-               or '内蔵StikDebug'.encode('utf-16-le') in swiftui)
+          and ('AppNext2内蔵StikDebug'.encode() in swiftui
+               or 'AppNext2内蔵StikDebug'.encode('utf-16-le') in swiftui)
           and b'builtinStikDebug' in shared_bin
           and b'StikDebugApp.framework' in shared_bin)
-    # Primary built-in StikDebug + native multitask + script
-    # extraction (2026-12-13): traces in the SwiftUI binary and
-    # host scene manifest.
-    check('stikdebug primary/multitask/script traces',
-          ('内蔵StikDebugを開く'.encode() in swiftui
-           or '内蔵StikDebugを開く'.encode('utf-16-le') in swiftui)
-          and b'AppNextExtractedJITScriptBase64' in swiftui
-          and b'AppNextNativeMultitaskSeedVersion' in swiftui
-          and (host_info.get('UIApplicationSceneManifest') or {})
-              .get('UIApplicationSupportsMultipleScenes') is True
-          and host_info.get('UIRequiresFullScreen') is not True)
-    # 1.4.6 multitask bookmark crash fix: built-in guests bookmark
-    # their home folder; nil bookmarks are skipped with this trace.
-    check('multitask bookmark crash fix trace',
-          b'AppNextMultitaskBookmarkSkipped' in swiftui)
-    # 1.4.7 self-attach guard: primary routes StikDebug to
-    # AppNext2's built-in copy instead of attaching to itself.
-    check('stikdebug self-attach guard trace',
-          b'AppNextSelfAttachGuard' in swiftui
-          and b'livecontainer-launch' in swiftui)
-    # Mic/camera: VoIP guests launch in the host process
-    # (extensions cannot use mic/camera/CallKit).
-    # 1.4.11: visible StikDebug toolbar, store classic launch,
-    # multitask seed v2, substrate rewrite/copy traces.
-    check('1411 toolbar/store/seed traces',
-          b'AppNextBuiltinStoreClassicLaunch' in swiftui
-          and b'AppNextNativeMultitaskSeedV2' in swiftui
-          and ('内蔵StikDebug'.encode() in swiftui
-               or '内蔵StikDebug'.encode('utf-16-le') in swiftui))
-    # 1.4.12: built-in container ID / nil-lock / classic seed.
-    check('1412 builtin container id traces',
-          b'AppNextBuiltinContainerID' in swiftui
-          and b'AppNextClassicLaunchSeedV3' in swiftui)
-    check('1411 substrate rewrite traces',
-          b'AppNextSubstrateRewrite' in shared_bin
-          and b'AppNextSubstrateGuestCopy' in swiftui
-          and exists('Frameworks/CydiaSubstrate.framework/CydiaSubstrate'))
-    check('voip guest classic launch trace',
-          b'AppNextVoIPGuestClassicLaunch' in swiftui
-          and ('権限（マイク'.encode() in swiftui
-               or '権限（マイク'.encode('utf-16-le') in swiftui))
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
@@ -580,12 +524,16 @@ def main():
     check('Sources title JA trace',
           'ソース'.encode('utf-8') in support
           or 'ソース'.encode('utf-16-le') in support)
-    # 1.4.8 session-expired / 503 friendly auth error + anisette
-    # re-seed (marker 2) trace in the store support framework.
+
+    # 1.4.8 session-expired / 503 friendly auth error trace.
     check('friendly auth error trace',
           ('セッションが切れました'.encode('utf-8') in support
            or 'セッションが切れました'.encode('utf-16-le') in support)
           and b'hook_alertControllerWithTitle' in support)
+    # Rollback seed trace (back to working 1.4.4 defaults).
+    check('rollback seed trace',
+          b'AppNextRollbackSeed' in swiftui
+          and b'LCLaunchInMultitaskMode' in swiftui)
 
     lcsui = blob('Frameworks/LiveContainerSwiftUI.framework/'
                  'LiveContainerSwiftUI')
