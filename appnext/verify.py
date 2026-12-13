@@ -421,6 +421,13 @@ def main():
           and '署名・インストール'.encode() in swiftui
           and 'AppNextストア（署名・インストール）'.encode()
           not in swiftui)
+    # Guest-launch built-in JIT enabler (2026-12-13): the script
+    # must start with the guest, and a script loop must not turn
+    # auto-enable off permanently.
+    check('jit guest-launch enabler trace',
+          'ゲスト起動時のJIT取得'.encode() in swiftui
+          and '自動有効化はそのままです'.encode() in swiftui
+          and 'スクリプト完了'.encode() in swiftui)
     check('appnext2 recognition trace',
           b'com.kdt.livecontainer2' in swiftui
           and 'AppNextStoreで更新'.encode() in swiftui)
