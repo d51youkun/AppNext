@@ -1338,6 +1338,136 @@ enum AppNextNativeMultitaskSeed {
     log('  native multitask: multiple Main windows + native-window seed')
 
 
+def step_multitask_bookmark_fix(tree):
+    """Fix 1.4.5 multitask crash (insertObject nil in
+    AppSceneViewController init, primary + AppNext2).
+
+    Root cause: 1.4.5 launches built-in StikDebug always in
+    multitask mode and seeds multitask-by-default (which also
+    routes the built-in store there). Built-in guests
+    (builtinStikDebug / builtinSideStore) have no bundle under
+    Documents/Applications, so findBundleWithBundleId: returns
+    nil, bundle.bundleURL is nil, its bookmark data is nil, and
+    the unchecked [bookmarks addObject:nil] throws
+    -[__NSArrayM insertObject:atIndex:]: object cannot be nil.
+    The same unchecked add crashed for a private guest whose
+    Tweaks folder did not exist yet.
+
+    Fix at the source, not just a nil guard: built-in guests
+    bookmark their real home folder (Documents/StikDebug or
+    Documents/SideStore, created first) as the first bookmark,
+    which is exactly what LiveProcess expects as
+    specifiedSideStoreContainerPath. Private guests create
+    their container/Tweaks folders before bookmarking. Every
+    bookmark is still nil-checked before insertion, and
+    LiveProcess skips unresolvable bookmarks instead of
+    subscript-assigning nil into its array.
+    """
+    scene = os.path.join(tree, 'LiveContainerSwiftUI',
+                         'MultitaskSupport',
+                         'AppSceneViewController.m')
+    replace_in_file(scene, [
+        ("""    NSExtensionItem *item = [NSExtensionItem new];
+    NSMutableArray* bookmarks = [NSMutableArray array];
+    NSMutableDictionary *userInfo = @{
+        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme,
+        @"selected": _bundleId,
+        @"selectedContainer": _dataUUID,
+        @"bookmarks": bookmarks,
+        @"lcHomePath": NSHomeDirectory(),
+    }.mutableCopy;""",
+         """    NSExtensionItem *item = [NSExtensionItem new];
+    NSMutableArray* bookmarks = [NSMutableArray array];
+    // AppNext 1.4.6: built-in guests have no Applications bundle,
+    // so the old unchecked bookmark adds inserted nil and crashed
+    // (primary + AppNext2). Bookmark the real home folder for
+    // built-ins, create guest folders before bookmarking, and
+    // never insert a nil bookmark.
+    void (^addBookmark)(NSURL*, BOOL) = ^(NSURL *url, BOOL createDirectory) {
+        if(!url) {
+            NSLog(@"AppNextMultitaskBookmarkSkipped nil-url");
+            return;
+        }
+        if(createDirectory) {
+            [NSFileManager.defaultManager createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:nil];
+        }
+        NSData *bookmarkData = [url bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+        if(bookmarkData) {
+            [bookmarks addObject:bookmarkData];
+        } else {
+            NSLog(@"AppNextMultitaskBookmarkSkipped %@", url.path);
+        }
+    };
+    NSMutableDictionary *userInfo = @{
+        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme ?: @"",
+        @"selected": _bundleId ?: @"",
+        @"selectedContainer": _dataUUID ?: @"",
+        @"bookmarks": bookmarks,
+        @"lcHomePath": NSHomeDirectory(),
+    }.mutableCopy;""", 1),
+        ("""    NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
+        NSData* bookmarkData = [docURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+        [bookmarks addObject:bookmarkData];
+    } else {
+        bool isSharedApp = false;
+        NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
+        // when mutlitask with private app, we can restrict its sandbox to only its own container
+        if (!isSharedApp) {
+            NSURL *dataURL = [docURL URLByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@", dataUUID]];
+            NSURL *tweaksURL = [docURL URLByAppendingPathComponent:@"Tweaks"];
+            [bookmarks addObject:[bundle.bundleURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
+            NSData* containerBookmark = [dataURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+            if(containerBookmark) {
+                [bookmarks addObject:containerBookmark];
+            }
+            [bookmarks addObject:[tweaksURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
+        }
+    }""",
+         """    NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+    BOOL isBuiltinGuest = [bundleId isEqualToString:@"builtinStikDebug"]
+        || [bundleId isEqualToString:@"builtinSideStore"];
+    if (isBuiltinGuest) {
+        // First bookmark must be the guest home folder:
+        // LiveProcess stores it as specifiedSideStoreContainerPath.
+        NSString *homeName = [bundleId isEqualToString:@"builtinStikDebug"]
+            ? @"StikDebug" : @"SideStore";
+        addBookmark([docURL URLByAppendingPathComponent:homeName], YES);
+    } else if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
+        addBookmark(docURL, NO);
+    } else {
+        bool isSharedApp = false;
+        NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
+        // when mutlitask with private app, we can restrict its sandbox to only its own container
+        if (!isSharedApp) {
+            NSURL *tweaksURL = [docURL URLByAppendingPathComponent:@"Tweaks"];
+            if(bundle) {
+                addBookmark(bundle.bundleURL, NO);
+            } else {
+                NSLog(@"AppNextMultitaskBookmarkSkipped no-bundle %@", bundleId);
+            }
+            if(dataUUID.length > 0) {
+                NSURL *dataURL = [docURL URLByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@", dataUUID]];
+                addBookmark(dataURL, YES);
+            }
+            addBookmark(tweaksURL, YES);
+        }
+    }""", 1),
+    ], 'multitask bookmark crash fix')
+    liveprocess = os.path.join(tree, 'LiveProcess', 'main.m')
+    replace_in_file(liveprocess, [
+        ("""        bookmarkedUrls[i] = [NSURL URLByResolvingBookmarkData:bookmarks[i] options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&error];
+        access = [bookmarkedUrls[i] startAccessingSecurityScopedResource];""",
+         """        NSURL *resolvedURL = [NSURL URLByResolvingBookmarkData:bookmarks[i] options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&error];
+        if(resolvedURL) {
+            [bookmarkedUrls addObject:resolvedURL];
+            access = [resolvedURL startAccessingSecurityScopedResource] || access;
+        }""", 1),
+    ], 'multitask bookmark resolve guard')
+    log('  multitask bookmark: built-in home + nil-safe bookmarks')
+
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tree', required=True, help='upstream source tree')
@@ -1354,6 +1484,7 @@ def main():
     step_multi_container(args.tree)
     step_builtin_stikdebug(args.tree)
     step_native_multitask(args.tree)
+    step_multitask_bookmark_fix(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
