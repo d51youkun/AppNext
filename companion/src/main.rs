@@ -5,6 +5,7 @@
 
 mod backend;
 mod extcert;
+mod jit;
 mod library;
 mod pairing;
 
@@ -83,6 +84,15 @@ enum Tab {
     Library,
     Pairing,
     ExternalCert,
+    Jit,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum JitScriptChoice {
+    Universal,
+    CustomFile,
+    CustomText,
+    None,
 }
 
 struct PendingTwoFactor {
@@ -132,6 +142,18 @@ struct App {
 
     pending_2fa: Option<PendingTwoFactor>,
     pending_max_certs: Option<PendingMaxCerts>,
+
+    jit_processes: Vec<jit::JitProcess>,
+    jit_selected_pid: Option<u32>,
+    jit_search: String,
+    jit_apps_only: bool,
+    jit_script_choice: JitScriptChoice,
+    jit_custom_file: Option<PathBuf>,
+    jit_custom_text: String,
+    jit_ddi_dir: Option<PathBuf>,
+    jit_launch_bundle: String,
+    jit_kill_existing: bool,
+    jit_state: String,
 }
 
 impl App {
@@ -140,6 +162,7 @@ impl App {
         let shared = Arc::new(Shared {
             sideloader: Mutex::new(None),
             tx,
+            jit_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
         let mut app = App {
             shared,
@@ -169,6 +192,17 @@ impl App {
             ext_ipa: None,
             pending_2fa: None,
             pending_max_certs: None,
+            jit_processes: Vec::new(),
+            jit_selected_pid: None,
+            jit_search: String::new(),
+            jit_apps_only: false,
+            jit_script_choice: JitScriptChoice::Universal,
+            jit_custom_file: None,
+            jit_custom_text: String::new(),
+            jit_ddi_dir: None,
+            jit_launch_bundle: String::new(),
+            jit_kill_existing: false,
+            jit_state: "未実行".to_string(),
         };
         app.refresh_devices();
         app
@@ -218,6 +252,21 @@ impl App {
                     }
                 }
                 Event::InstalledApps(apps) => self.installed_apps = apps,
+                Event::JitProcesses(processes) => {
+                    // AppNext / LiveContainer があれば自動で選ぶ
+                    if self.jit_selected_pid.is_none() {
+                        self.jit_selected_pid = processes
+                            .iter()
+                            .find(|p| {
+                                let text =
+                                    format!("{} {}", p.name, p.real_app_name).to_lowercase();
+                                text.contains("appnext") || text.contains("livecontainer")
+                            })
+                            .map(|p| p.pid);
+                    }
+                    self.jit_processes = processes;
+                }
+                Event::JitState(state) => self.jit_state = state,
                 Event::LibraryChanged => self.library_items = library::load_library(),
                 Event::TwoFactor {
                     message,
@@ -280,6 +329,7 @@ impl eframe::App for App {
                     (Tab::Library, "ライブラリ／リフレッシュ"),
                     (Tab::Pairing, "ペアリング"),
                     (Tab::ExternalCert, "外部証明書"),
+                    (Tab::Jit, "JIT有効化"),
                 ] {
                     if ui.selectable_label(self.tab == tab, label).clicked() {
                         self.tab = tab;
@@ -313,6 +363,7 @@ impl eframe::App for App {
                 Tab::Library => self.ui_library(ui),
                 Tab::Pairing => self.ui_pairing(ui),
                 Tab::ExternalCert => self.ui_external_cert(ui),
+                Tab::Jit => self.ui_jit(ui),
             });
         });
 
@@ -763,6 +814,345 @@ impl App {
             }
         }
         ui.label("注意: インストール後はライブラリに控えられ、証明書パッケージもリフレッシュ用にこのMacへ保存されます。");
+    }
+
+    fn jit_script(&mut self) -> Option<Option<(String, String)>> {
+        // None = 入力エラー（ログ済み）、Some(None) = スクリプトなし
+        match self.jit_script_choice {
+            JitScriptChoice::Universal => Some(Some((
+                "universal.js（同梱）".to_string(),
+                jit::UNIVERSAL_SCRIPT.to_string(),
+            ))),
+            JitScriptChoice::None => Some(None),
+            JitScriptChoice::CustomText => {
+                if self.jit_custom_text.trim().is_empty() {
+                    self.log
+                        .push("[JIT] カスタムスクリプトが空です".to_string());
+                    None
+                } else {
+                    Some(Some((
+                        "カスタム（貼り付け）".to_string(),
+                        self.jit_custom_text.clone(),
+                    )))
+                }
+            }
+            JitScriptChoice::CustomFile => match &self.jit_custom_file {
+                Some(path) => match std::fs::read_to_string(path) {
+                    Ok(body) => Some(Some((backend::file_name(path), body))),
+                    Err(e) => {
+                        self.log
+                            .push(format!("[JIT] スクリプトを読めません: {e}"));
+                        None
+                    }
+                },
+                None => {
+                    self.log
+                        .push("[JIT] カスタムスクリプトファイルを選んでください".to_string());
+                    None
+                }
+            },
+        }
+    }
+
+    fn ui_jit(&mut self, ui: &mut egui::Ui) {
+        ui.heading("JIT有効化（Macから）");
+        ui.label(
+            "USB（ペアリング済みならWi-Fi）接続したiPad上のAppNext等へ、debugserver経由でJITを有効化します。Apple IDログインは不要です。",
+        );
+        ui.label(
+            "手順: ①「準備」でDDIをマウント ②AppNextを起動してプロセス一覧を更新し対象を選ぶ（またはアプリを起動してJIT） ③「JITを有効化」。TXM機（iOS 26以降）では、実行中にAppNext側でゲストアプリを起動すると完了します。",
+        );
+        ui.label(
+            "注意: 対象アプリは get-task-allow 付き署名（開発用証明書）である必要があります。AppNext内で動くゲストはホスト（AppNext / LiveContainer）と同じプロセス、マルチタスクのゲストは LiveProcess プロセスが対象です。",
+        );
+        if self.device().is_none() {
+            ui.label("デバイスが未接続です。「デバイス」タブで確認してください。");
+        }
+        ui.horizontal(|ui| {
+            ui.label("状態:");
+            ui.strong(&self.jit_state);
+            if self.busy {
+                ui.spinner();
+                if ui.button("中止").clicked() {
+                    self.shared
+                        .jit_cancel
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.log.push("[JIT] 中止を要求しました".to_string());
+                }
+            }
+        });
+
+        ui.separator();
+        ui.heading("1. 準備（デベロッパモード／DDI）");
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !self.busy && self.device().is_some(),
+                    egui::Button::new("準備（DDI確認・マウント）"),
+                )
+                .clicked()
+            {
+                if let Some(device) = self.device() {
+                    let shared = self.shared.clone();
+                    let ddi_dir = self.jit_ddi_dir.clone();
+                    backend::spawn(
+                        shared.clone(),
+                        jit::prepare_device(shared, device, ddi_dir, false),
+                    );
+                }
+            }
+            if ui
+                .add_enabled(
+                    !self.busy && self.device().is_some(),
+                    egui::Button::new("DDIを取り直して準備"),
+                )
+                .clicked()
+            {
+                if let Some(device) = self.device() {
+                    let shared = self.shared.clone();
+                    let ddi_dir = self.jit_ddi_dir.clone();
+                    backend::spawn(
+                        shared.clone(),
+                        jit::prepare_device(shared, device, ddi_dir, true),
+                    );
+                }
+            }
+            if ui.button("DDIフォルダを選ぶ（任意）").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.jit_ddi_dir = Some(path);
+                }
+            }
+            match &self.jit_ddi_dir {
+                Some(path) => ui.label(path.display().to_string()),
+                None => ui.label("DDI: Xcode同梱分→キャッシュ→自動ダウンロード"),
+            };
+        });
+
+        ui.separator();
+        ui.heading("2. スクリプト");
+        ui.horizontal(|ui| {
+            ui.radio_value(
+                &mut self.jit_script_choice,
+                JitScriptChoice::Universal,
+                "universal（同梱・TXM対応）",
+            );
+            ui.radio_value(
+                &mut self.jit_script_choice,
+                JitScriptChoice::CustomFile,
+                "カスタムファイル",
+            );
+            ui.radio_value(
+                &mut self.jit_script_choice,
+                JitScriptChoice::CustomText,
+                "カスタム貼り付け",
+            );
+            ui.radio_value(
+                &mut self.jit_script_choice,
+                JitScriptChoice::None,
+                "なし（attach→detachのみ）",
+            );
+        });
+        match self.jit_script_choice {
+            JitScriptChoice::CustomFile => {
+                ui.horizontal(|ui| {
+                    if ui.button("スクリプトファイルを選ぶ").clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("JavaScript", &["js"])
+                            .pick_file()
+                        {
+                            self.jit_custom_file = Some(path);
+                        }
+                    }
+                    match &self.jit_custom_file {
+                        Some(path) => ui.label(backend::file_name(path)),
+                        None => ui.label("未選択"),
+                    };
+                });
+            }
+            JitScriptChoice::CustomText => {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.jit_custom_text)
+                        .desired_rows(8)
+                        .code_editor()
+                        .hint_text("get_pid() / send_command(cmd) / log(...) / prepare_memory_region(addr, len) / hasTXM() が使えます"),
+                );
+            }
+            _ => {}
+        }
+
+        ui.separator();
+        ui.heading("3-A. 実行中プロセスへJIT");
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !self.busy && self.device().is_some(),
+                    egui::Button::new("プロセス一覧を更新"),
+                )
+                .clicked()
+            {
+                if let Some(device) = self.device() {
+                    let shared = self.shared.clone();
+                    backend::spawn(shared.clone(), jit::list_processes(shared, device));
+                }
+            }
+            ui.label("検索:");
+            ui.text_edit_singleline(&mut self.jit_search);
+            ui.checkbox(&mut self.jit_apps_only, "アプリのみ");
+        });
+        let search = self.jit_search.to_lowercase();
+        let mut shown = 0usize;
+        egui::ScrollArea::vertical()
+            .id_salt("jit_processes")
+            .max_height(220.0)
+            .show(ui, |ui| {
+                for process in self.jit_processes.clone() {
+                    if self.jit_apps_only && !process.is_application {
+                        continue;
+                    }
+                    let label = if process.real_app_name.is_empty()
+                        || process.real_app_name == process.name
+                    {
+                        process.name.clone()
+                    } else {
+                        format!("{}（{}）", process.name, process.real_app_name)
+                    };
+                    if !search.is_empty()
+                        && !label.to_lowercase().contains(&search)
+                        && !process.pid.to_string().contains(&search)
+                    {
+                        continue;
+                    }
+                    shown += 1;
+                    let selected = self.jit_selected_pid == Some(process.pid);
+                    if ui
+                        .radio(
+                            selected,
+                            format!(
+                                "{label} — PID {}{}",
+                                process.pid,
+                                if process.is_application {
+                                    " [アプリ]"
+                                } else {
+                                    ""
+                                }
+                            ),
+                        )
+                        .clicked()
+                    {
+                        self.jit_selected_pid = Some(process.pid);
+                    }
+                }
+                if shown == 0 {
+                    ui.label("表示できるプロセスがありません。「プロセス一覧を更新」を押してください（DDI準備が先に必要な場合があります）。");
+                }
+            });
+        let selected_process = self
+            .jit_selected_pid
+            .and_then(|pid| self.jit_processes.iter().find(|p| p.pid == pid).cloned());
+        if ui
+            .add_enabled(
+                !self.busy && self.device().is_some() && selected_process.is_some(),
+                egui::Button::new("選んだプロセスへJITを有効化"),
+            )
+            .clicked()
+        {
+            if let (Some(device), Some(process)) = (self.device(), selected_process.clone()) {
+                if let Some(script) = self.jit_script() {
+                    let shared = self.shared.clone();
+                    let ddi_dir = self.jit_ddi_dir.clone();
+                    let label = if process.real_app_name.is_empty() {
+                        process.name.clone()
+                    } else {
+                        process.real_app_name.clone()
+                    };
+                    backend::spawn(
+                        shared.clone(),
+                        jit::enable_jit(
+                            shared,
+                            device,
+                            jit::JitTarget::Pid {
+                                pid: process.pid,
+                                label,
+                            },
+                            script,
+                            ddi_dir,
+                        ),
+                    );
+                }
+            }
+        }
+
+        ui.separator();
+        ui.heading("3-B. アプリを起動してJIT");
+        ui.label("インストール済みアプリを選ぶか、Bundle IDを直接入力してください。");
+        egui::ScrollArea::vertical()
+            .id_salt("jit_installed_apps")
+            .max_height(140.0)
+            .show(ui, |ui| {
+                for app in self.installed_apps.clone() {
+                    let selected = self.jit_launch_bundle == app.bundle_id;
+                    if ui
+                        .radio(
+                            selected,
+                            format!("{} {}（{}）", app.name, app.version, app.bundle_id),
+                        )
+                        .clicked()
+                    {
+                        self.jit_launch_bundle = app.bundle_id.clone();
+                    }
+                }
+                if self.installed_apps.is_empty() {
+                    ui.label("アプリ一覧が空です。「デバイス」タブで一覧を更新してください。");
+                }
+            });
+        ui.horizontal(|ui| {
+            ui.label("Bundle ID:");
+            ui.text_edit_singleline(&mut self.jit_launch_bundle);
+            ui.checkbox(&mut self.jit_kill_existing, "起動中の同じアプリを終了してから起動");
+        });
+        if ui
+            .add_enabled(
+                !self.busy
+                    && self.device().is_some()
+                    && !self.jit_launch_bundle.trim().is_empty(),
+                egui::Button::new("アプリを起動してJITを有効化"),
+            )
+            .clicked()
+        {
+            if let Some(device) = self.device() {
+                if let Some(script) = self.jit_script() {
+                    let shared = self.shared.clone();
+                    let ddi_dir = self.jit_ddi_dir.clone();
+                    let bundle_id = self.jit_launch_bundle.trim().to_string();
+                    let label = self
+                        .installed_apps
+                        .iter()
+                        .find(|a| a.bundle_id == bundle_id)
+                        .map(|a| a.name.clone())
+                        .unwrap_or_else(|| bundle_id.clone());
+                    let kill_existing = self.jit_kill_existing;
+                    backend::spawn(
+                        shared.clone(),
+                        jit::enable_jit(
+                            shared,
+                            device,
+                            jit::JitTarget::Launch {
+                                bundle_id,
+                                label,
+                                kill_existing,
+                            },
+                            script,
+                            ddi_dir,
+                        ),
+                    );
+                }
+            }
+        }
+
+        ui.separator();
+        ui.label(
+            "うまくいかないとき: ①iPadのロック解除と「信頼」 ②デベロッパモード有効化 ③USB接続で試す ④対象アプリを一度終了して起動し直す ⑤「DDIを取り直して準備」。ログ（下部）に理由が出ます。",
+        );
     }
 
     fn ui_dialogs(&mut self, ctx: &egui::Context) {

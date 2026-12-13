@@ -1,6 +1,6 @@
 [package]
 name = "appnext-loader"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "AppNext Loader - AltServer/iLoader style macOS companion for AppNext"
 license = "MIT"
@@ -8,9 +8,9 @@ license = "MIT"
 [dependencies]
 eframe = "0.32"
 rfd = "0.15"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util", "net"] }
 isideload = { version = "0.6.0", default-features = false, features = ["install", "tokio-mt", "fs-storage"] }
-idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "house_arrest", "afc", "installation_proxy", "remote_pairing", "rsd", "pair", "tcp"] }
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "house_arrest", "afc", "installation_proxy", "remote_pairing", "rsd", "pair", "tcp", "core_device_proxy", "tunnel_tcp_stack", "debug_proxy", "dvt", "device_info", "mobile_image_mounter", "tss"] }
 plist = "1.10"
 plist-macro = "0.1.6"
 serde = { version = "1", features = ["derive"] }
@@ -24,6 +24,7 @@ apple-codesign-quick = "0.1.0"
 p12-keystore = { version = "0.3.0-rc4", package = "isideload-p12-keystore" }
 rsa = "0.9"
 x509-cert = "0.2.5"
+rquickjs = "0.15"
 rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

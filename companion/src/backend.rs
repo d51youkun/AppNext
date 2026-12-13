@@ -76,6 +76,8 @@ pub enum Event {
     Devices(Vec<DeviceInfo>),
     InstalledApps(Vec<InstalledApp>),
     LibraryChanged,
+    JitProcesses(Vec<crate::jit::JitProcess>),
+    JitState(String),
     TwoFactor {
         message: String,
         numbers: Vec<(u32, String)>,
@@ -90,6 +92,8 @@ pub enum Event {
 pub struct Shared {
     pub sideloader: Mutex<Option<SideloaderT>>,
     pub tx: Sender<Event>,
+    /// JIT スクリプト実行の中止フラグ（UIの中止ボタンから立てる）
+    pub jit_cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Shared {
