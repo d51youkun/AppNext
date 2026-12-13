@@ -1319,8 +1319,92 @@ def step_tcc_usage_descriptions(tree):
          'セキュリティ → マイク（カメラ）→ AppNextをオンに'
          'してください。")', 1),
     ], 'settings mic/camera denied guidance')
+    # Root cause beyond TCC (user: permission granted in
+    # Settings, LINE call still fails with N1): app extensions
+    # cannot access the camera or microphone at all (Apple
+    # platform rule, iMessage extensions excepted). A guest in
+    # multitask runs inside the LiveProcess appex, so no TCC
+    # grant can make its mic/camera work there -- and CallKit
+    # is likewise unavailable in an extension. The 1.4.5
+    # multitask-by-default seed therefore broke guest calls.
+    # Fix: VoIP guests (UIBackgroundModes contains "voip":
+    # LINE / WhatsApp / Telegram / Discord / Signal ...) launch
+    # in the host process by default, where mic/camera/CallKit
+    # work against AppNext's TCC identity. An explicit per-app
+    # multitask setting (.yes) or an explicit multitask launch
+    # action still wins.
+    model = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
+                         'LCAppModel.swift')
+    replace_in_file(model, [
+        ("""    var shouldLaunchInMultitaskMode : Bool {
+        get {
+            if #available(iOS 16.0, *) {
+                return uiIsMultitaskModeSpecificed == .yes ||
+                (uiIsMultitaskModeSpecificed == .default && UserDefaults.standard.bool(forKey: "LCLaunchInMultitaskMode"))
+            } else {
+                return false
+            }
+        }
+    }""",
+         """    var shouldLaunchInMultitaskMode : Bool {
+        get {
+            if #available(iOS 16.0, *) {
+                if uiIsMultitaskModeSpecificed == .yes {
+                    return true
+                }
+                guard uiIsMultitaskModeSpecificed == .default,
+                      UserDefaults.standard.bool(forKey: "LCLaunchInMultitaskMode") else {
+                    return false
+                }
+                // AppNext: app extensions cannot use the
+                // microphone/camera (or CallKit), so a VoIP
+                // guest in multitask (LiveProcess appex) can
+                // never call. Launch VoIP guests in the host
+                // process by default instead.
+                if let bundlePath = appInfo.bundlePath(),
+                   let plist = NSDictionary(contentsOfFile: bundlePath + "/Info.plist"),
+                   let modes = plist["UIBackgroundModes"] as? [String],
+                   modes.contains("voip") {
+                    print("AppNextVoIPGuestClassicLaunch \\(bundleIdentifier)")
+                    return false
+                }
+                return true
+            } else {
+                return false
+            }
+        }
+    }""", 1),
+    ], 'voip guest classic launch')
+    # PiPManager init grabbed the host audio session
+    # (Playback, active) as soon as the multitask dock touched
+    # PiPManager.shared, which can fight a guest call's
+    # playAndRecord session in another process. Only configure
+    # the session when PiP actually starts.
+    pip = os.path.join(tree, 'LiveContainerSwiftUI',
+                       'MultitaskSupport', 'PiPManager.m')
+    replace_in_file(pip, [
+        ("""- (instancetype)init {
+    NSError* error = nil;
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
+    [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
+    return self;
+}""",
+         """- (instancetype)init {
+    // AppNext: do not grab the host audio session here; an
+    // active Playback session fights guest call audio.
+    // Configured in startPiPWithVC: instead.
+    return self;
+}""", 1),
+        ("""- (void)startPiPWithVC:(AppSceneViewController*)vc {
+    [self.pipController stopPictureInPicture];""",
+         """- (void)startPiPWithVC:(AppSceneViewController*)vc {
+    NSError* audioError = nil;
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&audioError];
+    [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&audioError];
+    [self.pipController stopPictureInPicture];""", 1),
+    ], 'pip audio session deferred')
     log(f'  TCC: host mic/camera ja + LiveProcess {added} usage '
-        'descriptions + denied guidance')
+        'descriptions + denied guidance + VoIP classic launch')
 
 
 def step_accent_and_icons(tree, assets):
