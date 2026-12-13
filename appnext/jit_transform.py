@@ -451,6 +451,28 @@ def patch_jit_launch_modal(text, fail):
     return text
 
 
+def patch_auto_guest_jit(text, fail):
+    # After the first successful enable, guests launch with JIT
+    # automatically (2026-12-13: 「１度JIT有効にしたら次から自動。
+    # 自動でJITで起動する。スプリクトも自動で配置」). Built-in
+    # guests (store / StikDebug, bundleIdOverride set) are excluded:
+    # JIT-attaching them is the self-attach black-screen path.
+    # The script needs no placement step here: runForGuest falls
+    # back to the bundled universal.js, and the coordinator copies
+    # it to Documents/shared storage automatically.
+    if 'autoGuestJITEnabled' in text:
+        fail('jit: LCAppModel.swift already patched')
+    return _replace(
+        text,
+        "        var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit\n",
+        "        var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit\n"
+        "        if bundleIdOverride == nil"
+        " && AppNextJITCoordinator.autoGuestJITEnabled {\n"
+        "            jitNeeded = true\n"
+        "        }\n",
+        1, 'LCAppModel auto guest JIT', fail)
+
+
 def step_jit(tree, jithelper_dir, xcframework, fail, log):
     """Apply the built-in StikJIT integration to an upstream tree."""
     if not jithelper_dir or not os.path.isdir(jithelper_dir):
@@ -517,6 +539,9 @@ def step_jit(tree, jithelper_dir, xcframework, fail, log):
         (os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
                       'AppList', 'LCAppListView.swift'),
          patch_jit_launch_modal, 'LCAppListView.swift'),
+        (os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
+                      'LCAppModel.swift'),
+         patch_auto_guest_jit, 'LCAppModel.swift'),
         (os.path.join(tree, 'LiveContainer.xcodeproj',
                       'project.pbxproj'),
          patch_pbxproj, 'project.pbxproj'),
