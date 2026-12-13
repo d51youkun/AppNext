@@ -391,7 +391,7 @@ pub async fn export_certificate(
             save_path.display(),
             identity.get_serial_number(),
             if p12_password.is_empty() {
-                "machine ID（AltStore取り込み用）"
+                "machine ID（取り込み用）"
             } else {
                 "入力したもの"
             }
