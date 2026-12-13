@@ -1228,6 +1228,101 @@ def step_host_plist_and_settings(tree):
             log('  Settings.bundle Root.plist rebranded')
 
 
+def step_tcc_usage_descriptions(tree):
+    """Mic/camera (TCC) for guest apps (2026-12-13).
+
+    Audit: the host Info.plist already carries
+    NSMicrophoneUsageDescription / NSCameraUsageDescription
+    (English "The guest app is requesting..."), so a guest
+    running in the host process can raise the system prompt
+    against AppNext's TCC identity. But guests now launch in
+    multitask by default (1.4.5 seed), i.e. inside the
+    LiveProcess extension process, whose Info.plist carried
+    only Calendars/Reminders usage descriptions -- no
+    microphone/camera/photo/location/... keys. A guest call
+    (LINE voice/video, "マイク／スピーカーに問題が発生しました
+    (N1)") then has no usage description to prompt with in
+    that process and fails instead of asking.
+
+    Fix: Japanese mic/camera usage descriptions on the host,
+    and the full guest permission set (Japanese) on
+    LiveProcess, so whichever process the guest runs in, the
+    system prompt can appear against AppNext. TCC identity is
+    AppNext's (host) either way; guests do not get their own
+    TCC entries. Denied-state guidance is appended to the
+    Settings footer (iOS never re-prompts after a denial).
+    """
+    mic = ('AppNext内のアプリが音声通話や録音のために'
+           'マイクを使います。許可すると通話できるようになります。')
+    cam = ('AppNext内のアプリがビデオ通話や撮影のために'
+           'カメラを使います。許可するとビデオ通話できるように'
+           'なります。')
+    generic = 'AppNext内のアプリがこの許可を要求しています。'
+    host = os.path.join(tree, 'LiveContainer', 'Info.plist')
+    replace_in_file(host, [
+        ('<key>NSCameraUsageDescription</key>\n\t<string>The guest '
+         'app is requesting for this permission.</string>',
+         f'<key>NSCameraUsageDescription</key>\n\t<string>{cam}</string>',
+         1),
+        ('<key>NSMicrophoneUsageDescription</key>\n\t<string>The '
+         'guest app is requesting for this permission.</string>',
+         f'<key>NSMicrophoneUsageDescription</key>\n\t<string>{mic}'
+         '</string>', 1),
+    ], 'host mic/camera usage descriptions')
+    # LiveProcess: mirror the host guest-permission set.
+    keys = {
+        'NSMicrophoneUsageDescription': mic,
+        'NSCameraUsageDescription': cam,
+        'NSPhotoLibraryUsageDescription': generic,
+        'NSPhotoLibraryAddUsageDescription': generic,
+        'NSLocationWhenInUseUsageDescription': generic,
+        'NSLocationAlwaysAndWhenInUseUsageDescription': generic,
+        'NSContactsUsageDescription': generic,
+        'NSFaceIDUsageDescription': generic,
+        'NSBluetoothAlwaysUsageDescription': generic,
+        'NSLocalNetworkUsageDescription': generic,
+        'NSMotionUsageDescription': generic,
+        'NSSpeechRecognitionUsageDescription': generic,
+        'NSUserTrackingUsageDescription': generic,
+        'NSAppleMusicUsageDescription': generic,
+        'NSHealthShareUsageDescription': generic,
+        'NSHealthUpdateUsageDescription': generic,
+        'NSHomeKitUsageDescription': generic,
+        'NSSiriUsageDescription': generic,
+    }
+    lp = os.path.join(tree, 'LiveProcess', 'Info.plist')
+    text = open(lp, encoding='utf-8').read()
+    added = 0
+    for key, value in keys.items():
+        if f'<key>{key}</key>' in text:
+            fail(f'LiveProcess Info.plist already has {key}; drift?')
+        entry = f'\t<key>{key}</key>\n\t<string>{value}</string>\n'
+        anchor = '\t<key>SBAppUsesLocalNotifications</key>'
+        if text.count(anchor) != 1:
+            fail('LiveProcess Info.plist anchor not unique')
+        text = text.replace(anchor, entry + anchor, 1)
+        added += 1
+    if added != len(keys):
+        fail(f'LiveProcess usage descriptions added {added}')
+    open(lp, 'w', encoding='utf-8').write(text)
+    # Denied-state guidance in the Settings footer.
+    settings = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                            'Settings', 'LCSettingsView.swift')
+    replace_in_file(settings, [
+        ('アプリはiOSのネイティブマルチタスク（Split View／'
+         'Slide Over／ステージマネージャ）で使えます。")',
+         'アプリはiOSのネイティブマルチタスク（Split View／'
+         'Slide Over／ステージマネージャ）で使えます。'
+         'マイク／カメラは、アプリ内の通話などで初めて使うときに'
+         '許可ダイアログが出ます。一度「許可しない」を選ぶと'
+         '次から出ないため、その場合はiOSの設定 → プライバシーと'
+         'セキュリティ → マイク（カメラ）→ AppNextをオンに'
+         'してください。")', 1),
+    ], 'settings mic/camera denied guidance')
+    log(f'  TCC: host mic/camera ja + LiveProcess {added} usage '
+        'descriptions + denied guidance')
+
+
 def step_accent_and_icons(tree, assets):
     accent = os.path.join(tree, 'Resources', 'Assets.xcassets',
                           'AccentColor.colorset', 'Contents.json')
@@ -1543,6 +1638,7 @@ def main():
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
     step_host_plist_and_settings(args.tree)
+    step_tcc_usage_descriptions(args.tree)
     step_accent_and_icons(args.tree, args.assets)
     step_version(args.tree, args.version)
     log('TRANSFORM OK')
