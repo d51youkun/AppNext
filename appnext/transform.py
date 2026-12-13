@@ -1305,9 +1305,31 @@ def step_tcc_usage_descriptions(tree):
     if added != len(keys):
         fail(f'LiveProcess usage descriptions added {added}')
     open(lp, 'w', encoding='utf-8').write(text)
-    # Denied-state guidance in the Settings footer.
+    # Denied-state guidance in the Settings footer, plus a
+    # permission request entry (TCC is host-wide; a denied or
+    # never-asked guest may never raise the prompt itself).
     settings = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
                             'Settings', 'LCSettingsView.swift')
+    replace_in_file(settings, [
+        ("""                    Button {
+                        LCUtils.openStikDebug()
+                    } label: {
+                        Text("内蔵StikDebugを開く")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }""",
+         """                    Button {
+                        LCUtils.openStikDebug()
+                    } label: {
+                        Text("内蔵StikDebugを開く")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    NavigationLink {
+                        AppNextPermissionView()
+                    } label: {
+                        Text("マイク／カメラ許可")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }""", 1),
+    ], 'settings permission link')
     replace_in_file(settings, [
         ('アプリはiOSのネイティブマルチタスク（Split View／'
          'Slide Over／ステージマネージャ）で使えます。")',
