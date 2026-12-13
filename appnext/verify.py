@@ -365,6 +365,32 @@ def main():
     else:
         check('app-intent metadata present', False)
 
+    # Shortcuts/Siri display strings are Japanese with brand names
+    # replaced (2026-12-13). Functional type names may still carry
+    # the old module names; display titles must not.
+    intent_blob = b''
+    for name in z.namelist():
+        if name.endswith('.intentdefinition') or \
+                name.endswith('extract.actionsdata'):
+            intent_blob += z.read(name)
+    check('shortcuts Japanese titles',
+          'IPAをインストール'.encode() in intent_blob
+          and 'アプリを表示'.encode() in intent_blob
+          and 'すべてのアプリをリフレッシュ'.encode() in intent_blob
+          and 'アプリを起動'.encode() in intent_blob
+          and 'AppNextStoreでIPAファイルをインストールします。'.encode()
+          in intent_blob)
+    check('shortcuts no English/brand display titles',
+          b'"Install IPA"' not in intent_blob
+          and b'>View App<' not in intent_blob
+          and b'Installs an IPA file with SideStore.' not in intent_blob
+          and b'normal mode in LiveContainer' not in intent_blob
+          and b'Refresh All Apps' not in intent_blob)
+    check('usage descriptions Japanese',
+          'ゲストアプリがこの許可をリクエストしています。'.encode()
+          in blob('Info.plist')
+          and b'The guest app is requesting' not in blob('Info.plist'))
+
     support = blob('Frameworks/SideStoreSupport.framework/SideStoreSupport')
     for needle in (b'group.com.SideStore.SideStore',
                    b'PairingFile_RemoteRP.plist',
