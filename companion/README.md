@@ -9,7 +9,7 @@ AltServer / iLoader のような macOS 用コンパニオンアプリです。Ap
 - **IPA インストール**：Apple ID 署名で接続した iPad（USB 基本、ペアリング済みなら Wi-Fi も）へインストール
 - **AppNext 最新版のワンクリックインストール**：AppNext ソースから最新版を取得して署名・インストールし、ペアリングファイルも配置
 - **リフレッシュ**：インストールした IPA をライブラリに控え、再署名＋再インストール
-- **ペアリングファイル**：生成・書き出し、AppNext / LiveContainer / SideStore / StikDebug / Feather への配置
+- **ペアリングファイル**：生成・書き出し、AppNext / AppNextStore / StikDebug / Feather への配置
 - **外部証明書（E-Sign 式）**：.zip パッケージ、または .p12＋.mobileprovision（パスワード txt 同梱可）で、Apple ID ログインなしに署名・インストール。リフレッシュ用にパッケージをこの Mac へ保存します
 - **JIT 有効化（0.2.0〜）**：「JIT有効化」タブから、USB（ペアリング済みなら Wi-Fi）接続した iPad 上の AppNext 等へ Mac から JIT を有効化できます。デベロッパモード確認と DDI（Developer Disk Image）の自動用意・マウント（Xcode 同梱分 → キャッシュ → [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) から取得）、実行中プロセス一覧からの対象選択、インストール済みアプリの起動＋JIT、スクリプト選択（同梱 universal / カスタムファイル / カスタム貼り付け / なし）、状態・ログ表示、中止ボタン付き。Apple ID ログインは不要です
 - **アップデート（0.3.0〜）**：「アップデート」タブから Loader 自身を更新できます。現在版・最新版の確認、ダウンロード→照合→展開→置き換え→再起動までアプリの中で完結し、zip を自分で展開する必要はありません
@@ -27,7 +27,7 @@ AltServer / iLoader のような macOS 用コンパニオンアプリです。Ap
 
 1. iPad を USB 接続し「信頼」を押す。デベロッパモード（設定 > プライバシーとセキュリティ > デベロッパモード）を有効にしておく
 2. 「JIT有効化」タブで「準備（DDI確認・マウント）」（iPad 再起動のたびに必要）
-3. AppNext を起動し、「プロセス一覧を更新」→ AppNext（LiveContainer）を選ぶ。または「アプリを起動してJIT」で対象アプリを選ぶ
+3. AppNext を起動し、「プロセス一覧を更新」→ AppNextを選ぶ。または「アプリを起動してJIT」で対象アプリを選ぶ
 4. スクリプトは通常「universal（同梱・TXM対応）」のまま「JITを有効化」。TXM 機（iOS 26 以降）では実行中に AppNext 側でゲストアプリを起動すると完了します（待機中は中止ボタンで止められます）
 5. AppNext 内で動くゲストはホストと同じプロセス、マルチタスクのゲストは LiveProcess プロセスが対象です。対象アプリは get-task-allow 付き署名（開発用証明書）が必要です
 
