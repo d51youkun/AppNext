@@ -196,3 +196,40 @@ static void AppNextSiriGuardInit(void) {
     NSLog(@"[AppNextSiriGuard] host lacks com.apple.developer.siri; "
           @"guest SiriKit entry points guarded");
 }
+
+// --- StikDebug icon-fetch crash guard ---------------------------
+// 2026-12-13 device crash (AppNext2 built-in StikDebug):
+//   -[NSTaggedPointerString objectForKey:]: unrecognized selector
+//   AppStoreIconFetcher.getIcon -> AppIconRepository
+//   .fetchFromSource(bundleID:)
+// The bundled StikDebug binary treats a source value that is a
+// plain string as a dictionary during icon lookup. Icon fetch
+// failure must never crash the guest, so dictionary-style lookup
+// on non-dictionary Foundation values returns nil instead.
+// Marker for verify.py: AppNextIconGuard
+
+static id hook_objectForKeyNil(id self, SEL _cmd, id key) {
+    return nil;
+}
+
+__attribute__((constructor))
+static void AppNextIconGuardInit(void) {
+    if (!NSUserDefaults.lcGuestAppId) return;
+    Class classes[] = {
+        [NSString class], [NSNumber class], [NSArray class],
+        [NSData class], [NSDate class],
+    };
+    for (NSUInteger i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
+        Class cls = classes[i];
+        if (![cls instancesRespondToSelector:@selector(objectForKey:)]) {
+            class_addMethod(cls, @selector(objectForKey:),
+                            (IMP)hook_objectForKeyNil, "@@:@");
+        }
+        if (![cls instancesRespondToSelector:
+                  @selector(objectForKeyedSubscript:)]) {
+            class_addMethod(cls, @selector(objectForKeyedSubscript:),
+                            (IMP)hook_objectForKeyNil, "@@:@");
+        }
+    }
+    NSLog(@"[AppNextIconGuard] non-dictionary objectForKey: guarded");
+}
