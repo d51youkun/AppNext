@@ -528,6 +528,10 @@ def main():
           and b'AppNextNativeMultitaskSeedV2' in swiftui
           and ('内蔵StikDebug'.encode() in swiftui
                or '内蔵StikDebug'.encode('utf-16-le') in swiftui))
+    # 1.4.12: built-in container ID / nil-lock / classic seed.
+    check('1412 builtin container id traces',
+          b'AppNextBuiltinContainerID' in swiftui
+          and b'AppNextClassicLaunchSeedV3' in swiftui)
     check('1411 substrate rewrite traces',
           b'AppNextSubstrateRewrite' in shared_bin
           and b'AppNextSubstrateGuestCopy' in swiftui
