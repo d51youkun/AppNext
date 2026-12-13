@@ -12,6 +12,7 @@ AltServer / iLoader のような macOS 用コンパニオンアプリです。Ap
 - **ペアリングファイル**：生成・書き出し、AppNext / LiveContainer / SideStore / StikDebug / Feather への配置
 - **外部証明書（E-Sign 式）**：.zip パッケージ、または .p12＋.mobileprovision（パスワード txt 同梱可）で、Apple ID ログインなしに署名・インストール。リフレッシュ用にパッケージをこの Mac へ保存します
 - **JIT 有効化（0.2.0〜）**：「JIT有効化」タブから、USB（ペアリング済みなら Wi-Fi）接続した iPad 上の AppNext 等へ Mac から JIT を有効化できます。デベロッパモード確認と DDI（Developer Disk Image）の自動用意・マウント（Xcode 同梱分 → キャッシュ → [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) から取得）、実行中プロセス一覧からの対象選択、インストール済みアプリの起動＋JIT、スクリプト選択（同梱 universal / カスタムファイル / カスタム貼り付け / なし）、状態・ログ表示、中止ボタン付き。Apple ID ログインは不要です
+- **アップデート（0.3.0〜）**：「アップデート」タブから Loader 自身を更新できます。現在版・最新版の確認、ダウンロード→照合→展開→置き換え→再起動までアプリの中で完結し、zip を自分で展開する必要はありません
 
 ## 使い方
 

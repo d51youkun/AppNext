@@ -8,6 +8,7 @@ mod extcert;
 mod jit;
 mod library;
 mod pairing;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -85,6 +86,7 @@ enum Tab {
     Pairing,
     ExternalCert,
     Jit,
+    Update,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -153,11 +155,21 @@ struct App {
     jit_launch_bundle: String,
     jit_kill_existing: bool,
     jit_state: String,
+
+    update_tx: Sender<update::UpdateEvent>,
+    update_rx: Receiver<update::UpdateEvent>,
+    update_latest: Option<update::ReleaseInfo>,
+    update_status: String,
+    update_busy: bool,
+    update_progress: f32,
+    update_checked: bool,
+    update_done_bundle: Option<PathBuf>,
 }
 
 impl App {
     fn new() -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<Event>();
+        let (update_tx, update_rx) = std::sync::mpsc::channel::<update::UpdateEvent>();
         let shared = Arc::new(Shared {
             sideloader: Mutex::new(None),
             tx,
@@ -201,6 +213,14 @@ impl App {
             jit_launch_bundle: String::new(),
             jit_kill_existing: false,
             jit_state: "未実行".to_string(),
+            update_tx,
+            update_rx,
+            update_latest: None,
+            update_status: "まだ確認していません".to_string(),
+            update_busy: false,
+            update_progress: 0.0,
+            update_checked: false,
+            update_done_bundle: None,
         };
         app.refresh_devices();
         app
@@ -217,6 +237,50 @@ impl App {
     }
 
     fn poll_events(&mut self) {
+        while let Ok(event) = self.update_rx.try_recv() {
+            match event {
+                update::UpdateEvent::Log(message) => self.log.push(message),
+                update::UpdateEvent::Checked(Ok(info)) => {
+                    self.update_busy = false;
+                    self.update_checked = true;
+                    self.update_status = if update::is_newer(&info.version, VERSION) {
+                        format!("新しい版 {} があります（現在 {}）", info.version, VERSION)
+                    } else {
+                        format!("最新版です（{}）", VERSION)
+                    };
+                    self.log.push(format!(
+                        "アップデート確認: 最新版は {} です",
+                        info.version
+                    ));
+                    self.update_latest = Some(info);
+                }
+                update::UpdateEvent::Checked(Err(message)) => {
+                    self.update_busy = false;
+                    self.update_checked = true;
+                    self.update_status = message.clone();
+                    self.log.push(message);
+                }
+                update::UpdateEvent::Progress(value, message) => {
+                    self.update_progress = value;
+                    self.update_status = message;
+                }
+                update::UpdateEvent::Done(Ok(bundle)) => {
+                    self.update_busy = false;
+                    self.update_progress = 1.0;
+                    self.update_status =
+                        "更新が終わりました。「新しい版で再起動」を押してください".to_string();
+                    self.log
+                        .push("アップデート完了。再起動すると新しい版になります".to_string());
+                    self.update_done_bundle = Some(bundle);
+                }
+                update::UpdateEvent::Done(Err(message)) => {
+                    self.update_busy = false;
+                    self.update_progress = 0.0;
+                    self.update_status = message.clone();
+                    self.log.push(message);
+                }
+            }
+        }
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Log(message) => {
@@ -299,7 +363,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
-        if self.busy {
+        if self.busy || self.update_busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
 
@@ -333,6 +397,18 @@ impl eframe::App for App {
                     (Tab::Pairing, "ペアリング"),
                     (Tab::ExternalCert, "外部証明書"),
                     (Tab::Jit, "JIT有効化"),
+                    (
+                        Tab::Update,
+                        if self
+                            .update_latest
+                            .as_ref()
+                            .is_some_and(|info| update::is_newer(&info.version, VERSION))
+                        {
+                            "アップデート ●"
+                        } else {
+                            "アップデート"
+                        },
+                    ),
                 ] {
                     if ui.selectable_label(self.tab == tab, label).clicked() {
                         self.tab = tab;
@@ -367,6 +443,7 @@ impl eframe::App for App {
                 Tab::Pairing => self.ui_pairing(ui),
                 Tab::ExternalCert => self.ui_external_cert(ui),
                 Tab::Jit => self.ui_jit(ui),
+                Tab::Update => self.ui_update(ui),
             });
         });
 
@@ -1181,6 +1258,87 @@ impl App {
             "うまくいかないとき: ①iPadのロック解除と「信頼」 ②デベロッパモード有効化 ③USB接続で試す ④対象アプリを一度終了して起動し直す ⑤「DDIを取り直して準備」。ログ（下部）に理由が出ます。",
         );
         ui.label(pairing::TRUST_GUIDANCE);
+    }
+
+    fn ui_update(&mut self, ui: &mut egui::Ui) {
+        ui.heading("アップデート");
+        ui.label(format!("現在のバージョン: {VERSION}"));
+        match update::current_app_bundle() {
+            Some(bundle) => {
+                ui.label(format!("アプリの場所: {}", bundle.display()));
+            }
+            None => {
+                ui.colored_label(
+                    egui::Color32::from_rgb(220, 160, 60),
+                    "アプリ（.app）から起動していないため、自動更新はできません",
+                );
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(&self.update_status);
+        if self.update_busy {
+            ui.add(egui::ProgressBar::new(self.update_progress).show_percentage());
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.update_busy, egui::Button::new("最新版を確認"))
+                .clicked()
+            {
+                self.update_busy = true;
+                self.update_status = "最新版を確認中…".to_string();
+                update::check_latest(self.update_tx.clone());
+            }
+            if let Some(info) = self.update_latest.clone() {
+                let newer = update::is_newer(&info.version, VERSION);
+                let label = if newer {
+                    format!("{} に更新する", info.version)
+                } else {
+                    format!("{} を入れ直す", info.version)
+                };
+                if ui
+                    .add_enabled(!self.update_busy, egui::Button::new(label))
+                    .clicked()
+                {
+                    self.update_busy = true;
+                    self.update_progress = 0.0;
+                    self.update_done_bundle = None;
+                    self.update_status = "更新を開始します…".to_string();
+                    update::perform_update(info, self.update_tx.clone());
+                }
+            }
+            if let Some(bundle) = self.update_done_bundle.clone() {
+                if ui.button("新しい版で再起動").clicked() {
+                    update::restart_with(&bundle);
+                }
+            }
+        });
+        if let Some(info) = &self.update_latest {
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(format!(
+                "最新版: {}（{} 公開、約 {:.1} MB）",
+                info.version,
+                info.published_at,
+                info.zip_size as f64 / 1_000_000.0
+            ));
+            if !info.notes.trim().is_empty() {
+                ui.add_space(4.0);
+                ui.label("更新内容:");
+                ui.label(info.notes.trim());
+            }
+        }
+        ui.add_space(10.0);
+        ui.separator();
+        ui.label("更新はこのアプリの中で完結します。ダウンロードしたzipを自分で展開する必要はありません。");
+        ui.label("更新後は「新しい版で再起動」を押してください。開けない場合は、アプリを右クリック→「開く」をお試しください。");
+
+        // タブを初めて開いたら自動で確認する
+        if !self.update_checked && !self.update_busy {
+            self.update_busy = true;
+            self.update_status = "最新版を確認中…".to_string();
+            update::check_latest(self.update_tx.clone());
+        }
     }
 
     fn ui_dialogs(&mut self, ctx: &egui::Context) {
