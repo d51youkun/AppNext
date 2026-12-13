@@ -1741,6 +1741,227 @@ def step_multitask_bookmark_fix(tree):
 
 
 
+def step_1411_fixes(tree):
+    """1.4.11 fixes (2026-12-13 device reports): built-in store
+    black screen, LINE black, black multitask windows left in
+    the app switcher, StikDebug entry invisible in My Apps
+    ("StikDebug内蔵じゃないじゃん"), guest dlopen failure
+    "Library not loaded: /Library/Frameworks/CydiaSubstrate
+    .framework/CydiaSubstrate" from a guest tweak dylib.
+
+    1. 1.4.5 seeded native-window multitask + multitask-by-
+       default; built-in store/guests then launch as LiveProcess
+       native-window scenes that come up black. Seed v2 back to
+       virtual-window + classic default (capability stays in
+       Settings), and launch the built-in store explicitly in
+       the host process.
+    2. Primary StikDebug was a third topBarLeading ToolbarItem
+       with a framework-generated icon; the iPad toolbar dropped
+       it. Merge store + StikDebug into one leading item with a
+       visible text+symbol StikDebug label.
+    3. Rewrite the absolute substrate dependency in-place to
+       @rpath/CydiaSubstrate.framework/CydiaSubstrate (shorter)
+       in the guest executable and every guest dylib/framework,
+       copy the bundled substrate into guest Frameworks at patch
+       time, bump patch revision so existing guests re-patch.
+    """
+    applist = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                           'AppList', 'LCAppListView.swift')
+    frame = ('.frame(width: UIFont.preferredFont(forTextStyle: .body)'
+             '.lineHeight, height: UIFont.preferredFont(forTextStyle: '
+             '.body).lineHeight)')
+    replace_in_file(applist, [
+        ("""                ToolbarItem(placement: .topBarLeading) {
+                    if(UserDefaults.sideStoreExist()) {
+                        Button {
+                            LCUtils.openSideStore(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                """ + frame + """
+
+                        }
+                    } else if(LCUtils.builtinStikDebugAvailable) {
+                        // AppNext2: built-in StikDebug in the slot
+                        // the built-in store has in the primary.
+                        Button {
+                            LCUtils.openStikDebug(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                """ + frame + """
+
+                        }
+                        .accessibilityLabel("内蔵StikDebug")
+                    } else {""",
+         """                ToolbarItem(placement: .topBarLeading) {
+                    if(UserDefaults.sideStoreExist()) {
+                        // AppNextStikDebugToolbarVisible: store and
+                        // StikDebug share ONE leading toolbar item;
+                        // a third leading item was dropped by the
+                        // iPad toolbar (2026-12-13).
+                        HStack(spacing: 14) {
+                            Button {
+                                LCUtils.openSideStore(delegate: self)
+                            } label: {
+                                IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                    """ + frame + """
+                            }
+                            .accessibilityLabel("AppNextStore")
+                            if(LCUtils.builtinStikDebugAvailable) {
+                                Button {
+                                    LCUtils.openStikDebug(delegate: self)
+                                } label: {
+                                    Label("StikDebug", systemImage: "ladybug.fill")
+                                        .labelStyle(.titleAndIcon)
+                                        .font(.subheadline)
+                                }
+                                .accessibilityLabel("内蔵StikDebug")
+                            }
+                        }
+                    } else if(LCUtils.builtinStikDebugAvailable) {
+                        Button {
+                            LCUtils.openStikDebug(delegate: self)
+                        } label: {
+                            Label("StikDebug", systemImage: "ladybug.fill")
+                                .labelStyle(.titleAndIcon)
+                                .font(.subheadline)
+                        }
+                        .accessibilityLabel("内蔵StikDebug")
+                    } else {""", 1),
+        ("""                ToolbarItem(placement: .topBarLeading) {
+                    if(UserDefaults.sideStoreExist() && LCUtils.builtinStikDebugAvailable) {
+                        Button {
+                            LCUtils.openStikDebug(delegate: self)
+                        } label: {
+                            IconImageView(icon: BuiltInStikDebugAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                                """ + frame + """
+                        }
+                        .accessibilityLabel("内蔵StikDebug")
+                    }
+                }
+
+""", "", 1),
+    ], '1411 toolbar stikdebug visible')
+
+    ext = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                       'LCUtilsExtensions.swift')
+    replace_in_file(ext, [
+        ("""        Task {
+            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+        }""",
+         """        Task {
+            // AppNextBuiltinStoreClassicLaunch: never route the
+            // built-in store through a LiveProcess multitask
+            // scene; that came up black (2026-12-13).
+            print("AppNextBuiltinStoreClassicLaunch")
+            try await sideStoreApp.runApp(multitask: false, bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+        }""", 1),
+    ], '1411 builtin store classic launch')
+
+    shared = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                          'Shared.swift')
+    replace_in_file(shared, [
+        ("""        guard UserDefaults.standard.integer(forKey: marker) < 1 else {
+            return
+        }
+        UserDefaults.standard.set(1, forKey: marker)
+        // MultitaskMode.nativeWindow == 1 (app-group defaults).
+        LCUtils.appGroupUserDefault.set(1, forKey: "LCMultitaskMode")
+        UserDefaults.standard.set(true, forKey: "LCLaunchInMultitaskMode")""",
+         """        guard UserDefaults.standard.integer(forKey: marker) < 2 else {
+            return
+        }
+        UserDefaults.standard.set(2, forKey: marker)
+        // AppNextNativeMultitaskSeedV2: v1 seeded native-window
+        // multitask + multitask-by-default, leaving black
+        // guest/store windows on device (2026-12-13). Restore
+        // virtual-window + classic default once; Settings can
+        // re-enable native windows afterwards.
+        print("AppNextNativeMultitaskSeedV2")
+        LCUtils.appGroupUserDefault.set(0, forKey: "LCMultitaskMode")
+        UserDefaults.standard.set(false, forKey: "LCLaunchInMultitaskMode")""", 1),
+    ], '1411 multitask seed v2')
+
+    macho = os.path.join(tree, 'LiveContainer', 'LCMachOUtils.m')
+    substrate_fn = (
+        '// AppNextSubstrateRewrite: guest tweak dylibs linked\n'
+        '// against the absolute jailbreak substrate path die in\n'
+        '// dyld before TweakLoader runs. Rewrite in-place to\n'
+        '// the @rpath form (bundled substrate is copied into\n'
+        '// the guest Frameworks folder at patch time).\n'
+        'static void AppNextRewriteSubstrateDeps(struct mach_header_64 *header) {\n'
+        '    if(!header || header->magic != MH_MAGIC_64) {\n'
+        '        return;\n'
+        '    }\n'
+        '    struct load_command *command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));\n'
+        '    for(uint32_t i = 0; i < header->ncmds; i++) {\n'
+        '        if(command->cmdsize == 0) {\n'
+        '            break;\n'
+        '        }\n'
+        '        if(command->cmd == LC_LOAD_DYLIB || command->cmd == LC_LOAD_WEAK_DYLIB\n'
+        '           || command->cmd == LC_REEXPORT_DYLIB || command->cmd == LC_LOAD_UPWARD_DYLIB) {\n'
+        '            struct dylib_command *dylib = (struct dylib_command *)command;\n'
+        '            char *name = (char *)dylib + dylib->dylib.name.offset;\n'
+        '            if(strcmp(name, "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate") == 0) {\n'
+        '                const char *replacement = "@rpath/CydiaSubstrate.framework/CydiaSubstrate";\n'
+        '                memset(name, 0, strlen(name));\n'
+        '                strcpy(name, replacement);\n'
+        '                printf("AppNextSubstrateRewrite %s\\n", replacement);\n'
+        '            }\n'
+        '        }\n'
+        '        command = (struct load_command *)((void *)command + command->cmdsize);\n'
+        '    }\n'
+        '}\n'
+        '\n'
+    )
+    replace_in_file(macho, [
+        ('int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInject) {',
+         substrate_fn +
+         'int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInject) {\n'
+         '    AppNextRewriteSubstrateDeps(header);', 1),
+        ('void LCPatchAppBundleFixupARM64eSlice(NSURL *bundleURL) {',
+         'static void AppNextRewriteSubstrateInFile(NSString *path) {\n'
+         '    LCParseMachO(path.fileSystemRepresentation, false, ^(const char *slicePath, struct mach_header_64 *header, int fd, void *filePtr) {\n'
+         '        if(header->cputype == CPU_TYPE_ARM64) {\n'
+         '            AppNextRewriteSubstrateDeps(header);\n'
+         '        }\n'
+         '    });\n'
+         '}\n'
+         '\n'
+         'void LCPatchAppBundleFixupARM64eSlice(NSURL *bundleURL) {', 1),
+        ("""        if ([fileURL.pathExtension isEqualToString:@"dylib"]) {
+            LCPatchMachOFixupARM64eSlice(fileURL.path.fileSystemRepresentation);""",
+         """        if ([fileURL.pathExtension isEqualToString:@"dylib"]) {
+            AppNextRewriteSubstrateInFile(fileURL.path);
+            LCPatchMachOFixupARM64eSlice(fileURL.path.fileSystemRepresentation);""", 1),
+        ("""            NSURL *executableURL = [fileURL URLByAppendingPathComponent:executableName];
+            LCPatchMachOFixupARM64eSlice(executableURL.path.fileSystemRepresentation);""",
+         """            NSURL *executableURL = [fileURL URLByAppendingPathComponent:executableName];
+            AppNextRewriteSubstrateInFile(executableURL.path);
+            LCPatchMachOFixupARM64eSlice(executableURL.path.fileSystemRepresentation);""", 1),
+    ], '1411 substrate rewrite')
+
+    appinfo = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
+                           'LCAppInfo.m')
+    replace_in_file(appinfo, [
+        ('    int currentPatchRev = 7;',
+         '    int currentPatchRev = 8; // AppNext 1.4.11 substrate', 1),
+        ("""        if (!is32bit) {
+            LCPatchAppBundleFixupARM64eSlice([NSURL fileURLWithPath:appPath]);""",
+         """        if (!is32bit) {
+            LCPatchAppBundleFixupARM64eSlice([NSURL fileURLWithPath:appPath]);
+            // AppNextSubstrateGuestCopy: rewritten @rpath
+            // substrate deps resolve inside guest Frameworks.
+            NSString *substrateSrc = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Frameworks/CydiaSubstrate.framework"];
+            NSString *substrateDst = [appPath stringByAppendingPathComponent:@"Frameworks/CydiaSubstrate.framework"];
+            if([fm fileExistsAtPath:substrateSrc] && ![fm fileExistsAtPath:substrateDst]) {
+                [fm createDirectoryAtPath:[appPath stringByAppendingPathComponent:@"Frameworks"] withIntermediateDirectories:YES attributes:nil error:nil];
+                [fm copyItemAtPath:substrateSrc toPath:substrateDst error:nil];
+                NSLog(@"AppNextSubstrateGuestCopy %@", substrateDst);
+            }""", 1),
+    ], '1411 substrate guest copy')
+    log('  1411: toolbar/store/multitask-seed/substrate fixes')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tree', required=True, help='upstream source tree')
@@ -1758,6 +1979,7 @@ def main():
     step_builtin_stikdebug(args.tree)
     step_native_multitask(args.tree)
     step_multitask_bookmark_fix(args.tree)
+    step_1411_fixes(args.tree)
     step_hostsign(args.tree, args.hostsign)
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
