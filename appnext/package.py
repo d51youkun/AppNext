@@ -239,11 +239,11 @@ def step_host(app, version, assets):
     doc_types = info.setdefault('CFBundleDocumentTypes', [])
     declared = {t for entry in doc_types
                 for t in entry.get('LSItemContentTypes', [])}
-    for type_name, uti in (('Signing Certificate', 'com.rsa.pkcs-12'),
-                           ('Provisioning Profile',
+    for type_name, uti in (('署名証明書', 'com.rsa.pkcs-12'),
+                           ('プロビジョニングプロファイル',
                             'com.apple.mobileprovision'),
-                           ('Certificate Package', 'public.zip-archive'),
-                           ('iOS App', 'com.apple.itunes.ipa')):
+                           ('証明書パッケージ', 'public.zip-archive'),
+                           ('iOSアプリ', 'com.apple.itunes.ipa')):
         if uti not in declared:
             doc_types.append({'CFBundleTypeName': type_name,
                               'CFBundleTypeRole': 'Viewer',
@@ -252,9 +252,9 @@ def step_host(app, version, assets):
     imported = info.setdefault('UTImportedTypeDeclarations', [])
     imported_ids = {d.get('UTTypeIdentifier') for d in imported}
     for uti, ext, desc in (
-            ('com.rsa.pkcs-12', 'p12', 'Signing Certificate'),
+            ('com.rsa.pkcs-12', 'p12', '署名証明書'),
             ('com.apple.mobileprovision', 'mobileprovision',
-             'Provisioning Profile')):
+             'プロビジョニングプロファイル')):
         if uti not in imported_ids:
             imported.append({
                 'UTTypeIdentifier': uti,
@@ -559,6 +559,10 @@ def step_store(app, sidestore_app, assets, dylibify, ldid, lcappinfo):
     info['NSLocalNetworkUsageDescription'] = (
         'AppNextStoreは、アプリのインストールとリフレッシュのために'
         'ローカルネットワークを使用します。')
+    for _k in ('NSLocationAlwaysAndWhenInUseUsageDescription',
+               'NSLocationWhenInUseUsageDescription'):
+        info[_k] = ('AppNextStoreは、バックグラウンドで動作を続け'
+                    'リフレッシュを維持するために位置情報を使用します。')
     for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
         icons = info.get(key)
         if not icons:
@@ -640,6 +644,152 @@ def step_widget_and_intents(app, sidestore_app, ldid, adhoc_ent):
                 data = data.replace(old, new)
             open(actions, 'wb').write(data)
     log('  intents: SideStore RefreshAll/ViewApp definitions installed')
+
+
+# Shortcuts / Siri intent display strings -> Japanese, brand names
+# replaced with AppNext / AppNextStore (user instruction 2026-12-13).
+# Only display strings are rewritten; intent identifiers, type names
+# and parameter names stay untouched so execution is unchanged.
+INTENT_JA = {
+    'Install IPA': 'IPAをインストール',
+    'Install ${ipaFile}': '${ipaFile}をインストール',
+    'Installs an IPA file with SideStore.':
+        'AppNextStoreでIPAファイルをインストールします。',
+    'IPA File': 'IPAファイル',
+    'View App': 'アプリを表示',
+    'Select App': 'アプリを選択',
+    'App': 'アプリ',
+    'Refresh All Apps': 'すべてのアプリをリフレッシュ',
+    'Refresh Apps via Widget': 'ウィジェットからアプリをリフレッシュ',
+    'Refreshes your sideloaded apps to prevent them from expiring.':
+        '署名して入れたアプリの期限が切れないようリフレッシュします。',
+    'All apps have been refreshed.': 'すべてのアプリをリフレッシュしました。',
+    'Localized Description': '説明',
+    'Refresh ${applicationName}': '${applicationName}をリフレッシュ',
+    'Refresh ${applicationName} apps':
+        '${applicationName}のアプリをリフレッシュ',
+    'Refresh my ${applicationName} apps':
+        '${applicationName}のアプリをリフレッシュ',
+    'Refresh apps with ${applicationName}':
+        '${applicationName}でアプリをリフレッシュ',
+    'Install IPA with ${applicationName}':
+        '${applicationName}でIPAをインストール',
+    'Install an IPA with ${applicationName}':
+        '${applicationName}でIPAをインストール',
+    'Launch App': 'アプリを起動',
+    'Launch URL': '起動URL',
+    'This action directly launches an app in normal mode in '
+    'LiveContainer. To get the launch URL, open LiveContainer, hold '
+    'the app, tap "Add to Home Screen" -> "Copy Launch URL"':
+        'このアクションは、AppNextで通常モードのアプリを直接起動します。'
+        '起動URLを取得するには、AppNextを開いてアプリを長押しし、'
+        '「ホーム画面に追加」→「起動URLをコピー」をタップしてください。',
+    'Page Navigation Intent': 'ページ移動',
+    'Choose which app to display.': '表示するアプリを選択してください。',
+    'Direction': '方向',
+    'Widget ID update Intent': 'ウィジェットIDを更新',
+    'Provide a numeric ID to identify the widget':
+        'ウィジェットを識別する数値IDを指定してください',
+    'Installed App': 'インストール済みアプリ',
+    'Enable JIT': 'JITを有効化',
+    'Enable JIT for ${app}': '${app}のJITを有効化',
+    'Enables JIT compilation for an installed app using StikDebug.':
+        'StikDebugを使って、インストール済みアプリのJITを有効化します。',
+    'The app to enable JIT for': 'JITを有効化するアプリ',
+    'Kill Process': 'プロセスを終了',
+    'Kill ${process}': '${process}を終了',
+    'Terminates a running process on the device using StikDebug.':
+        'StikDebugを使って、端末で実行中のプロセスを終了します。',
+    'The process to terminate': '終了するプロセス',
+    'Process': 'プロセス',
+    'Process ID': 'プロセスID',
+    'A specific PID to kill instead of selecting a process':
+        'プロセスを選択する代わりに指定するPID',
+    'Running Process': '実行中のプロセス',
+    '${int} apps': '${int}個のアプリ',
+    '${int} processes': '${int}個のプロセス',
+}
+for _phrase, _ja in (
+        ('Enable JIT for ${app} with ${applicationName}',
+         '${applicationName}で${app}のJITを有効化'),
+        ('Enable JIT for ${app} using ${applicationName}',
+         '${applicationName}で${app}のJITを有効化'),
+        ('Enable JIT for ${app} in ${applicationName}',
+         '${applicationName}で${app}のJITを有効化'),
+        ('${applicationName} enable JIT for ${app}',
+         '${applicationName}で${app}のJITを有効化'),
+        ('${applicationName} enable JIT', '${applicationName}でJITを有効化'),
+        ('Use ${applicationName} to enable JIT for ${app}',
+         '${applicationName}で${app}のJITを有効化'),
+        ('Use ${applicationName} to enable JIT',
+         '${applicationName}でJITを有効化'),
+        ('Kill ${process} with ${applicationName}',
+         '${applicationName}で${process}を終了'),
+        ('Kill ${process} using ${applicationName}',
+         '${applicationName}で${process}を終了'),
+        ('Kill ${process} in ${applicationName}',
+         '${applicationName}で${process}を終了'),
+        ('${applicationName} kill ${process}',
+         '${applicationName}で${process}を終了'),
+        ('${applicationName} kill process',
+         '${applicationName}でプロセスを終了'),
+        ('Use ${applicationName} to kill ${process}',
+         '${applicationName}で${process}を終了'),
+        ('Use ${applicationName} to stop ${process}',
+         '${applicationName}で${process}を停止')):
+    INTENT_JA[_phrase] = _ja
+
+
+def _intent_ja_walk(obj, counter):
+    if isinstance(obj, dict):
+        return {k: _intent_ja_walk(v, counter) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_intent_ja_walk(v, counter) for v in obj]
+    if isinstance(obj, str) and obj in INTENT_JA:
+        counter[0] += 1
+        return INTENT_JA[obj]
+    return obj
+
+
+def step_intents_ja(app):
+    """Rewrite Shortcuts/Siri display strings in every bundled
+    intentdefinition + Metadata.appintents copy to Japanese.
+    Identifiers/type names are not in INTENT_JA, so they survive."""
+    import json as _json
+    total = 0
+    seen = set()
+    for dirpath, _dirs, files in os.walk(app):
+        for fn in files:
+            path = os.path.join(dirpath, fn)
+            if fn.endswith('.intentdefinition'):
+                with open(path, 'rb') as f:
+                    data = plistlib.load(f)
+                counter = [0]
+                new = _intent_ja_walk(data, counter)
+                if counter[0]:
+                    with open(path, 'wb') as f:
+                        plistlib.dump(new, f, fmt=plistlib.FMT_XML)
+                    total += counter[0]
+                    seen.add(fn)
+            elif fn == 'extract.actionsdata':
+                raw = open(path, 'rb').read()
+                try:
+                    data = _json.loads(raw)
+                except Exception:
+                    continue
+                counter = [0]
+                new = _intent_ja_walk(data, counter)
+                if counter[0]:
+                    open(path, 'wb').write(_json.dumps(
+                        new, ensure_ascii=False,
+                        separators=(',', ':')).encode('utf-8'))
+                    total += counter[0]
+                    seen.add('extract.actionsdata')
+    if total < 40 or 'extract.actionsdata' not in seen:
+        fail(f'intent Japanese rewrite count suspiciously low: '
+             f'{total} in {sorted(seen)} (upstream drift?)')
+    log(f'  intents: {total} Shortcuts display strings -> Japanese '
+        f'(brand names replaced with AppNext/AppNextStore)')
 
 
 def step_stikdebug(app, stikdebug_app, assets, dylibify, ldid, lcappinfo):
@@ -947,6 +1097,7 @@ def main():
                             args.widget_ent)
     step_stikdebug(app, args.stikdebug_app, args.assets, args.dylibify,
                    args.ldid, args.lcappinfo)
+    step_intents_ja(app)
     step_openssl(app, args.ldid)
     step_jit_framework(app)
     assert_host_deps_resolvable(app)
