@@ -510,15 +510,27 @@ struct AppNextPermissionsView: View {
             Item(id: "cal", name: "カレンダー",
                  status: { Self.eventStatus(EKEventStore.authorizationStatus(for: .event)) },
                  request: { done in
-                     EKEventStore().requestFullAccessToEvents { _, _ in
-                         DispatchQueue.main.async { done() }
+                     if #available(iOS 17.0, *) {
+                         EKEventStore().requestFullAccessToEvents { _, _ in
+                             DispatchQueue.main.async { done() }
+                         }
+                     } else {
+                         EKEventStore().requestAccess(to: .event) { _, _ in
+                             DispatchQueue.main.async { done() }
+                         }
                      }
                  }),
             Item(id: "rem", name: "リマインダー",
                  status: { Self.eventStatus(EKEventStore.authorizationStatus(for: .reminder)) },
                  request: { done in
-                     EKEventStore().requestFullAccessToReminders { _, _ in
-                         DispatchQueue.main.async { done() }
+                     if #available(iOS 17.0, *) {
+                         EKEventStore().requestFullAccessToReminders { _, _ in
+                             DispatchQueue.main.async { done() }
+                         }
+                     } else {
+                         EKEventStore().requestAccess(to: .reminder) { _, _ in
+                             DispatchQueue.main.async { done() }
+                         }
                      }
                  }),
             Item(id: "speech", name: "音声認識",
