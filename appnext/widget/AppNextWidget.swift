@@ -113,7 +113,7 @@ struct AppNextWidgetView: View {
                 }
             }
         }
-        .containerBackground(.background, for: .widget)
+        .padding(8)
     }
 }
 
