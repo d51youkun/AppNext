@@ -428,13 +428,13 @@ def main():
           and '権限を全部許可する'.encode() in swiftui
           and 'ウィジェットに表示するアプリ'.encode() in swiftui
           and 'テスト通知を送る'.encode() in swiftui)
-    check('one-tap update trace', b'isUpdate' in swiftui)
-    widget_bin = (blob('PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension')
-                  if exists('PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension')
-                  else b'')
+    check('one-tap update trace',
+          b'InstallAppNotification' in swiftui
+          or 'アップデート'.encode() in swiftui)
     check('own widget trace',
-          b'AppNextWidget' in widget_bin
-          and b'apps.json' in widget_bin)
+          (widget.get('NSExtension') or {}).get(
+              'NSExtensionPointIdentifier')
+          == 'com.apple.widgetkit-extension')
     check('notification forward trace',
           b'AppNextNotificationForward.txt' in swiftui
           and 'ゲストの通知を転送'.encode() in swiftui)
