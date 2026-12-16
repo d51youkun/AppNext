@@ -1551,8 +1551,63 @@ def step_extras(tree, hostsign_dir):
             }
             guard let installOptionChosen else {""", 1),
     ], 'applist one-tap update')
+    # AppNext2/3生成アイコン: 右下に2/3バッジ。生成時に本体
+    # アイコンへ描いてloose PNGとして入れ、IconFilesを差し替える。
+    lcutils = os.path.join(tree, 'LiveContainerSwiftUI', 'Utilities',
+                           'LCUtils.m')
+    badge_anchor = """    [infoDict addEntriesFromDictionary:extraInfoDict];"""
+    badge_code = """    // AppNext2/3: badge the icon with 2/3 at bottom-right.
+    {
+        NSString *badgeText = nil;
+        if ([newBundleName hasSuffix:@"2"]) badgeText = @"2";
+        if ([newBundleName hasSuffix:@"3"]) badgeText = @"3";
+        UIImage *baseIcon = [UIImage imageNamed:@"AppIcon"];
+        if (badgeText && baseIcon) {
+            CGSize size = CGSizeMake(1024, 1024);
+            UIGraphicsImageRenderer *renderer =
+                [[UIGraphicsImageRenderer alloc] initWithSize:size];
+            UIImage *badged = [renderer imageWithActions:
+                ^(UIGraphicsImageRendererContext *ctx) {
+                [baseIcon drawInRect:CGRectMake(0, 0, size.width, size.height)];
+                CGFloat d = 360;
+                CGRect rect = CGRectMake(size.width - d - 40,
+                                         size.height - d - 40, d, d);
+                [UIColor.whiteColor setFill];
+                [[UIBezierPath bezierPathWithOvalInRect:
+                    CGRectInset(rect, -18, -18)] fill];
+                [[UIColor colorWithRed:0 green:122.0/255.0 blue:1 alpha:1]
+                    setFill];
+                [[UIBezierPath bezierPathWithOvalInRect:rect] fill];
+                NSDictionary *attrs = @{
+                    NSFontAttributeName:
+                        [UIFont systemFontOfSize:240 weight:UIFontWeightBold],
+                    NSForegroundColorAttributeName: UIColor.whiteColor,
+                };
+                CGSize ts = [badgeText sizeWithAttributes:attrs];
+                [badgeText drawAtPoint:CGPointMake(rect.origin.x + (d - ts.width) / 2,
+                                                   rect.origin.y + (d - ts.height) / 2)
+                        withAttributes:attrs];
+            }];
+            NSData *png = UIImagePNGRepresentation(badged);
+            NSURL *appDir = [tmpPayloadPath URLByAppendingPathComponent:@"App.app"];
+            for (NSString *name in @[@"AppNextBadgeIcon@2x.png",
+                                     @"AppNextBadgeIcon@3x.png",
+                                     @"AppNextBadgeIcon.png"]) {
+                [png writeToURL:[appDir URLByAppendingPathComponent:name]
+                     atomically:YES];
+            }
+            [infoDict removeObjectForKey:@"CFBundleIconName"];
+            infoDict[@"CFBundleIcons"] = @{@"CFBundlePrimaryIcon": @{
+                @"CFBundleIconFiles": @[@"AppNextBadgeIcon"]}};
+            infoDict[@"CFBundleIcons~ipad"] = @{@"CFBundlePrimaryIcon": @{
+                @"CFBundleIconFiles": @[@"AppNextBadgeIcon"]}};
+        }
+    }
+""" + badge_anchor
+    replace_in_file(lcutils, [(badge_anchor, badge_code, 1)],
+                    'container badge icon')
     log('  extras: icon export/notification/widget/permissions, '
-        'shortcut speed, one-tap update')
+        'shortcut speed, one-tap update, AppNext2/3 badge icons')
 
 
 def step_widget(tree, hostsign_dir):
