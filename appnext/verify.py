@@ -353,8 +353,8 @@ def main():
           widget.get('CFBundleIdentifier')
           == 'com.kdt.livecontainer.LiveWidget'
           and widget.get('CFBundleExecutable') == 'LiveWidgetExtension')
-    check('widget name AppNextStore',
-          widget.get('CFBundleDisplayName') == 'AppNextStore')
+    check('widget name AppNext',
+          widget.get('CFBundleDisplayName') == 'AppNext')
     if exists('Metadata.appintents/extract.actionsdata'):
         actions = blob('Metadata.appintents/extract.actionsdata')
         check('app-intent types moved to SideStoreSupport',
@@ -421,6 +421,22 @@ def main():
           in swiftui)
     check('yohei app source trace',
           b'appnext-mods-source.by-youhei.workers.dev' in swiftui)
+    # 1.5.0 extras: icon export / notification / widget /
+    # permissions screens, one-tap update, own widget binary.
+    check('extras screens trace',
+          'アイコンの書き出し'.encode() in swiftui
+          and '権限を全部許可する'.encode() in swiftui
+          and 'ウィジェットに表示するアプリ'.encode() in swiftui
+          and 'テスト通知を送る'.encode() in swiftui)
+    check('one-tap update trace',
+          b'isUpdate' in swiftui
+          and 'アップデートは1タップ'.encode() in swiftui)
+    widget_bin = (blob('PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension')
+                  if exists('PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension')
+                  else b'')
+    check('own widget trace',
+          b'AppNextWidget' in widget_bin
+          and b'AppNextWidget/apps.json' in widget_bin)
     check('notification forward trace',
           b'AppNextNotificationForward.txt' in swiftui
           and 'ゲストの通知を転送'.encode() in swiftui)
