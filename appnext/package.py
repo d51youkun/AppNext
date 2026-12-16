@@ -594,7 +594,26 @@ def step_store(app, sidestore_app, assets, dylibify, ldid, lcappinfo):
 def step_widget_and_intents(app, sidestore_app, ldid, adhoc_ent):
     src = os.path.join(sidestore_app, 'PlugIns', 'AltWidgetExtension.appex')
     dst = os.path.join(app, 'PlugIns', 'LiveWidgetExtension.appex')
-    if os.path.isdir(src):
+    if os.path.isdir(dst):
+        # 1.5.0: 自前ウィジェット（同じLiveWidget枠・App ID不変）を
+        # そのまま使う。表示名だけAppNextに揃えて再署名する。
+        p = os.path.join(dst, 'Info.plist')
+        info = load_plist(p)
+        info['CFBundleDisplayName'] = 'AppNext'
+        info['CFBundleName'] = 'AppNext'
+        save_plist(info, p)
+        exe = os.path.join(dst, info.get('CFBundleExecutable',
+                                         'LiveWidgetExtension'))
+        prov = os.path.join(dst, 'embedded.mobileprovision')
+        if os.path.exists(prov):
+            os.remove(prov)
+        if adhoc_ent and os.path.exists(adhoc_ent):
+            subprocess.run([ldid, f'-S{adhoc_ent}', exe], check=True)
+        else:
+            subprocess.run([ldid, '-S', exe], check=True)
+        regenerate_cr_generic(dst, 'widget appex')
+        log('  widget: own AppNext widget kept (LiveWidget slot)')
+    elif os.path.isdir(src):
         if os.path.exists(dst):
             shutil.rmtree(dst)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
