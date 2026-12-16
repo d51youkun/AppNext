@@ -1422,6 +1422,262 @@ enum AppNextRollbackSeed {
     log('  rollback seed: virtual window + classic launch defaults')
 
 
+def step_extras(tree, hostsign_dir):
+    """1.5.0: アイコン書き出し / 通知 / ウィジェット / 権限画面と、
+    ショートカット起動の高速化、アップデート1タップ化。
+
+    - 設定に4画面へのリンク（実体は hostsign/AppNextExtras.swift、
+      step_hostsign がコピー済み）。
+    - 通知: 起動時に許可リクエスト＋前面表示/タップ起動
+      （従来はトグル操作時だけ許可を求めていたため、既定ONでも
+      許可が無く転送通知が捨てられていた）。
+    - ショートカット高速化: 起動直後の各種チェックを深リンク
+      起動の後ろへ回す（0.6秒遅延）。起動経路自体は不変。
+    - アップデート1タップ: アップデートタブからの更新は
+      isUpdate フラグ付きで渡し、同一Bundle IDの既存アプリを
+      自動で置き換える（「新規インストール／置き換え」選択
+      アラートを出さない）。新規インストールは従来通り。
+    """
+    settings = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                            'Settings', 'LCSettingsView.swift')
+    anchor = """                    NavigationLink {
+                        AppNextSignView(mode: .signing)
+                    } label: {
+                        Text("署名・インストール")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }"""
+    links = anchor + """
+                    NavigationLink {
+                        AppNextIconExportView()
+                    } label: {
+                        Text("アイコンの書き出し")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    NavigationLink {
+                        AppNextNotificationView()
+                    } label: {
+                        Text("通知")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    NavigationLink {
+                        AppNextWidgetSettingsView()
+                    } label: {
+                        Text("ウィジェット")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    NavigationLink {
+                        AppNextPermissionsView()
+                    } label: {
+                        Text("権限")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }"""
+    replace_in_file(settings, [(anchor, links, 1)], 'settings extras links')
+
+    tabview = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                           'LCTabView.swift')
+    replace_in_file(tabview, [
+        ("""        .task {
+            closeDuplicatedWindow()
+            checkLastLaunchError()
+            checkTeamId()
+            checkAndSaveBundleId()
+            checkGetTaskAllow()
+            checkPrivateContainerBookmark()
+        }""",
+         """        .task {
+            closeDuplicatedWindow()
+            checkLastLaunchError()
+            AppNextNotificationSetup.setup()
+            // ショートカット/深リンク起動を先に通すため、起動時
+            // チェックは少し遅らせる（起動経路自体は不変）。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                checkTeamId()
+                checkAndSaveBundleId()
+                checkGetTaskAllow()
+                checkPrivateContainerBookmark()
+            }
+        }""", 1),
+    ], 'tabview notification setup + deferred checks')
+
+    # アップデートタブ: 更新フラグ付き・遅延なしで渡す。
+    updates = os.path.join(tree, 'LiveContainerSwiftUI', 'AppNextSign',
+                           'AppNextUpdatesView.swift')
+    replace_in_file(updates, [
+        ("""        withAnimation { sharedModel.selectedTab = .apps }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NotificationCenter.default.post(
+                name: NSNotification.InstallAppNotification,
+                object: ["url": downloadURL])
+        }""",
+         """        withAnimation { sharedModel.selectedTab = .apps }
+        // アップデートは1タップ: 既存アプリを自動で置き換える
+        // フラグ付きで即渡す（選択UIなし）。
+        NotificationCenter.default.post(
+            name: NSNotification.InstallAppNotification,
+            object: ["url": downloadURL, "isUpdate": true])""", 1),
+    ], 'updates tab one-tap')
+
+    applist = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                           'AppList', 'LCAppListView.swift')
+    replace_in_file(applist, [
+        ("""            if let obj2 = obj.object as? [String: Any], let installUrl = obj2["url"] as? URL {
+                Task { await installFromUrl(urlStr: installUrl.absoluteString) }
+            }""",
+         """            if let obj2 = obj.object as? [String: Any], let installUrl = obj2["url"] as? URL {
+                let isUpdate = obj2["isUpdate"] as? Bool ?? false
+                Task { await installFromUrl(urlStr: installUrl.absoluteString, isUpdate: isUpdate) }
+            }""", 1),
+        ('    func installFromUrl(urlStr: String) async {',
+         '    func installFromUrl(urlStr: String, isUpdate: Bool = false) async {', 1),
+        ('                try await installIpaFile(installUrl)',
+         '                try await installIpaFile(installUrl, isUpdate: isUpdate)', 1),
+        ('            try await installIpaFile(destinationURL)',
+         '            try await installIpaFile(destinationURL, isUpdate: isUpdate)', 1),
+        ('    func installIpaFile(_ url:URL) async throws {',
+         '    func installIpaFile(_ url:URL, isUpdate: Bool = false) async throws {', 1),
+        # 更新時は同一Bundle IDの既存アプリを自動置き換えし、
+        # 「新規／置き換え」選択アラートを出さない。
+        ("""            guard let installOptionChosen = await installReplaceAlert.open() else {""",
+         """            let installOptionChosen: AppReplaceOption?
+            if isUpdate, let existing = sameBundleIdApp.first {
+                // アップデートは1タップ: 既存のインストール先
+                // （同じApp ID/コンテナ）を自動で置き換える。
+                installOptionChosen = AppReplaceOption(
+                    isReplace: true,
+                    nameOfFolderToInstall: existing.appInfo.relativeBundlePath,
+                    appToReplace: existing)
+            } else {
+                installOptionChosen = await installReplaceAlert.open()
+            }
+            guard let installOptionChosen else {""", 1),
+    ], 'applist one-tap update')
+    log('  extras: icon export/notification/widget/permissions, '
+        'shortcut speed, one-tap update')
+
+
+def step_widget(tree, hostsign_dir):
+    """1.5.0: 自前ウィジェットappexを既存LiveWidget枠
+    （com.kdt.livecontainer.LiveWidget）でビルドする。新規appex
+    追加ではなく、従来パッケージ時に差し込んでいたストア側
+    ウィジェットと同じバンドルIDなのでApp IDは増えない。
+    ShareExtensionターゲットを複製して作る。"""
+    src_dir = os.path.join(os.path.dirname(os.path.abspath(hostsign_dir)),
+                           'widget')
+    dest = os.path.join(tree, 'LiveWidgetExtension')
+    os.makedirs(dest, exist_ok=True)
+    for name in ('AppNextWidget.swift', 'Info.plist',
+                 'LiveWidgetExtension.entitlements'):
+        src = os.path.join(src_dir, name)
+        if not os.path.exists(src):
+            fail(f'widget source missing: {src}')
+        shutil.copyfile(src, os.path.join(dest, name))
+    with open(os.path.join(tree, 'xcconfigs',
+                           'LiveWidgetExtension.xcconfig'), 'w',
+              encoding='utf-8') as f:
+        f.write('#include "Global.xcconfig"\n\n'
+                'PRODUCT_BUNDLE_IDENTIFIER = '
+                '$(LIVECONTAINER_BUNDLE_IDENTIFIER).LiveWidget\n')
+
+    pbx_path = os.path.join(tree, 'LiveContainer.xcodeproj',
+                            'project.pbxproj')
+    pbx = open(pbx_path, encoding='utf-8').read()
+    if 'LiveWidgetExtension' in pbx:
+        fail('pbxproj already mentions LiveWidgetExtension; drift?')
+
+    # ShareExtension の各ブロックを複製し、IDと名前を差し替える。
+    id_map = {
+        '17E23DDE2F443A9300C55733': 'AA1000000000000000000001',  # target
+        '17E23DDB2F443A9300C55733': 'AA1000000000000000000002',  # sources
+        '17E23DDC2F443A9300C55733': 'AA1000000000000000000003',  # frameworks
+        '17E23DDD2F443A9300C55733': 'AA1000000000000000000004',  # resources
+        '17E23DEA2F443A9300C55733': 'AA1000000000000000000005',  # config list
+        '17E23DEB2F443A9300C55733': 'AA1000000000000000000006',  # debug cfg
+        '17E23DEC2F443A9300C55733': 'AA1000000000000000000007',  # release cfg
+        '17E23DE02F443A9300C55733': 'AA1000000000000000000008',  # group
+        '17E23DED2F443A9300C55733': 'AA1000000000000000000009',  # exception
+        '17E23DDF2F443A9300C55733': 'AA1000000000000000000010',  # appex ref
+        '17E23DE92F443A9300C55733': 'AA1000000000000000000011',  # embed file
+        '17E23DE72F443A9300C55733': 'AA1000000000000000000012',  # proxy
+        '17E23DE82F443A9300C55733': 'AA1000000000000000000013',  # dependency
+    }
+
+    def clone_block(block_id):
+        # "\t\t<id> /* ... */ = { ... };" または1行形式を抜き出す。
+        # 1行形式（appex参照・Embed等）はその行だけ取る。
+        pat1 = re.compile(r'(?m)^\t\t' + block_id + r' /\*[^\n]*\};\n')
+        m = pat1.search(pbx)
+        if not m:
+            pat = re.compile(r'(?m)^\t\t' + block_id
+                             + r' /\*[^*\n]*\*/ = \{\n.*?\n\t\t\};\n',
+                             re.S)
+            m = pat.search(pbx)
+        if not m:
+            fail(f'pbxproj block {block_id} not found; drift?')
+        text = m.group(0)
+        for old, new in id_map.items():
+            text = text.replace(old, new)
+        text = text.replace('ShareExtension', 'LiveWidgetExtension')
+        return text
+
+    clones = ''.join(clone_block(bid) for bid in id_map)
+    # ウィジェットはLiveContainerShared依存・ブリッジングヘッダ不要。
+    clones = clones.replace(
+        '\t\t\tdependencies = (\n'
+        '\t\t\t\t17E23DF22F443A9300C55733 /* PBXTargetDependency */,\n'
+        '\t\t\t);',
+        '\t\t\tdependencies = (\n\t\t\t);')
+    clones = re.sub(r'\n\t\t\t\tSWIFT_OBJC_BRIDGING_HEADER = [^\n]*', '',
+                    clones)
+    clones = clones.replace('INFOPLIST_KEY_CFBundleDisplayName = '
+                            'LiveWidgetExtension;',
+                            'INFOPLIST_KEY_CFBundleDisplayName = AppNext;')
+    # 複製フェーズの files は空にする（同期グループ方式で
+    # ソースは自動収集。Frameworksの既存参照は不要）。
+    clones = re.sub(r'(isa = PBX(?:Sources|Frameworks|Resources)BuildPhase;\n'
+                    r'\t\t\tbuildActionMask = 2147483647;\n'
+                    r'\t\t\tfiles = \()\n(?:\t\t\t\t[^\n]*\n)*?(\t\t\t\);)',
+                    r'\1\n\2', clones)
+
+    def insert_before(anchor, addition, label):
+        nonlocal pbx
+        if pbx.count(anchor) != 1:
+            fail(f'pbxproj anchor {label} count {pbx.count(anchor)} != 1')
+        pbx = pbx.replace(anchor, addition + anchor)
+
+    insert_before('/* End PBXNativeTarget section */', clones,
+                  'widget target clones')
+    # メイングループ / Products / プロジェクトtargets / Embed /
+    # メインターゲット依存へ登録。
+    insert_before(
+        '\t\t\t\t17CAE6182F230449008B1977 /* LaunchAppExtension */,\n'
+        '\t\t\t\t17E23DE02F443A9300C55733 /* ShareExtension */,\n',
+        '\t\t\t\tAA1000000000000000000008 /* LiveWidgetExtension */,\n',
+        'main group widget')
+    insert_before(
+        '\t\t\t\t17E23DDF2F443A9300C55733 /* ShareExtension.appex */,\n',
+        '\t\t\t\tAA1000000000000000000010 /* LiveWidgetExtension.appex */,\n',
+        'products widget')
+    insert_before(
+        '\t\t\t\t17CAE6162F230449008B1977 /* LaunchAppExtension */,\n'
+        '\t\t\t\t17E23DDE2F443A9300C55733 /* ShareExtension */,\n',
+        '\t\t\t\tAA1000000000000000000001 /* LiveWidgetExtension */,\n',
+        'project targets widget')
+    insert_before(
+        '\t\t\t\t17E23DE92F443A9300C55733 /* ShareExtension.appex in Embed Foundation Extensions */,\n',
+        '\t\t\t\tAA1000000000000000000011 /* LiveWidgetExtension.appex in Embed Foundation Extensions */,\n',
+        'embed widget')
+    # メインターゲットの dependencies にある ShareExtension 依存行。
+    dep_anchor = '\t\t\t\t17E23DE82F443A9300C55733 /* PBXTargetDependency */,\n'
+    if pbx.count(dep_anchor) != 1:
+        fail(f'main target dependency anchor count {pbx.count(dep_anchor)}')
+    pbx = pbx.replace(
+        dep_anchor,
+        dep_anchor + '\t\t\t\tAA1000000000000000000013 '
+                     '/* PBXTargetDependency */,\n')
+    open(pbx_path, 'w', encoding='utf-8').write(pbx)
+    log('  widget: LiveWidgetExtension target cloned from ShareExtension')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tree', required=True, help='upstream source tree')
@@ -1442,6 +1698,8 @@ def main():
     step_jit(args.tree, args.jithelper, args.stikjit_xcframework,
              fail, log)
     step_notification(args.tree, args.hostsign)
+    step_extras(args.tree, args.hostsign)
+    step_widget(args.tree, args.hostsign)
     step_siriguard(args.tree, args.hostsign)
     step_display_names(args.tree)
     step_xcstrings(args.tree)
