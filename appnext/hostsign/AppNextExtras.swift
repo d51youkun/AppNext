@@ -68,6 +68,15 @@ enum AppNextIconSource {
         // 署名して入れたアプリ（このAppNext自身）
         result.append(Entry(id: "host", name: hostName(), icon: hostIcon(),
                             relativeBundlePath: nil))
+        // AppNext2/3は右下に2/3バッジ入りのアイコン。
+        if let base = hostIcon() {
+            result.append(Entry(id: "host2", name: "AppNext2",
+                                icon: badged(base, text: "2"),
+                                relativeBundlePath: nil))
+            result.append(Entry(id: "host3", name: "AppNext3",
+                                icon: badged(base, text: "3"),
+                                relativeBundlePath: nil))
+        }
         let model = DataManager.shared.model
         for app in model.apps + model.hiddenApps {
             let name = app.appInfo.displayName() ?? app.appInfo.relativeBundlePath ?? "アプリ"
@@ -89,6 +98,29 @@ enum AppNextIconSource {
               let files = primary["CFBundleIconFiles"] as? [String],
               let last = files.last else { return nil }
         return UIImage(named: last)
+    }
+    static func badged(_ base: UIImage, text: String) -> UIImage {
+        let size = CGSize(width: 1024, height: 1024)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            base.draw(in: CGRect(origin: .zero, size: size))
+            let d: CGFloat = 360
+            let rect = CGRect(x: size.width - d - 40,
+                              y: size.height - d - 40, width: d, height: d)
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: rect.insetBy(dx: -18, dy: -18)).fill()
+            UIColor(red: 0, green: 122.0 / 255.0, blue: 1, alpha: 1).setFill()
+            UIBezierPath(ovalIn: rect).fill()
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 240, weight: .bold),
+                .foregroundColor: UIColor.white,
+            ]
+            let str = text as NSString
+            let ts = str.size(withAttributes: attrs)
+            str.draw(at: CGPoint(x: rect.midX - ts.width / 2,
+                                 y: rect.midY - ts.height / 2),
+                     withAttributes: attrs)
+        }
     }
     static func sanitized(_ name: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
