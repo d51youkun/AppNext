@@ -457,6 +457,11 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     func autoEnableIfNeeded() {
         seedBuiltInEnablerIfNeeded()
         seedAutoJITIfNeeded()
+        // StikDebug等で既にJITが付いている場合も「1度有効化した」
+        // として自動フラグを立てる（従来は内蔵JIT成功時だけ）。
+        if Self.isDebugged && !autoEnable {
+            autoEnable = true
+        }
         guard autoEnable, !autoAttempted, !running,
               !sessionEnabled, !Self.isDebugged else { return }
         guard #available(iOS 17.4, *), Self.hasGetTaskAllow,
