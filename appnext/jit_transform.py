@@ -469,6 +469,20 @@ def patch_auto_guest_jit(text, fail):
         "        if bundleIdOverride == nil"
         " && AppNextJITCoordinator.autoGuestJITEnabled {\n"
         "            jitNeeded = true\n"
+        "        }\n"
+        # 一度JITで起動したアプリは次回から自動でJIT起動
+        # (2026-12-17)。従来の自動フラグは内蔵JITの成功時だけ
+        # 立ち、StikDebug経由や手動「JITで起動」では立たなかった
+        # ため、ゲスト単位でも保持する。
+        "        if jitNeeded && bundleIdOverride == nil {\n"
+        "            if !appInfo.isJITNeeded {\n"
+        "                appInfo.isJITNeeded = true\n"
+        "                appInfo.save()\n"
+        "            }\n"
+        "            LCUtils.appGroupUserDefault.set(true,"
+        " forKey: \"AppNextJITAutoGuestLaunch\")\n"
+        "            LCUtils.appGroupUserDefault.set(true,"
+        " forKey: \"AppNextJITAutoEnable\")\n"
         "        }\n",
         1, 'LCAppModel auto guest JIT', fail)
 
