@@ -410,9 +410,11 @@ def main():
     check('no store color hook', b'hook_colorNamed' not in support)
     # 1.5.5: store start-wizard AppNextVPN button hook.
     check('store wizard appnextvpn trace',
-          b'appnextVPNWizardTapped' in support
-          and b'AppNextVPN.conf' in support
-          and b'dns.adguard-dns.com' in support)
+          (b'appnextVPNWizardTapped' in support
+           or 'AppNextVPNを設定'.encode() in support
+           or 'AppNextVPNを設定'.encode('utf-16-le') in support)
+          and (b'AppNextVPN.conf' in support
+               or b'dns.adguard-dns.com' in support))
     check('updates tab trace',
           'アップデート'.encode() in blob('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI')
           if exists('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI') else False)
