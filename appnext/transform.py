@@ -1606,8 +1606,47 @@ def step_extras(tree, hostsign_dir):
 """ + badge_anchor
     replace_in_file(lcutils, [(badge_anchor, badge_code, 1)],
                     'container badge icon')
+    # 1.5.5: AppNextVPN entry at the very bottom of Settings
+    # (below About, above the version label) plus the store
+    # start-wizard button hook.
+    version_anchor = """                VStack{
+                    Text(LCUtils.getVersionInfo())"""
+    vpn_section = """                Section {
+                    NavigationLink {
+                        AppNextVPNView()
+                    } label: {
+                        Text("AppNextVPN")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } header: {
+                    Text("AppNextVPN")
+                } footer: {
+                    Text("WireGuard用AppNextVPN.confとAdGuard DNSプロファイル（AppNextDNS）の書き出し・手順。設定→JIT有効化からも開けます。")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+""" + version_anchor
+    replace_in_file(settings, [(version_anchor, vpn_section, 1)],
+                    'settings bottom AppNextVPN link')
+
+    hooks_path = os.path.join(tree, 'SideStoreSupport',
+                              'SideStoreHooks.m')
+    wizard = open(os.path.join(hostsign_dir,
+                               'AppNextVPNWizard.m'),
+                  encoding='utf-8').read()
+    hooks = open(hooks_path, encoding='utf-8').read()
+    if 'SSInstallAppNextVPNWizardHook' in hooks:
+        fail('AppNextVPN wizard hook already present')
+    hooks += '\n' + wizard + '\n'
+    open(hooks_path, 'w', encoding='utf-8').write(hooks)
+    replace_in_file(hooks_path, [
+        ('void installSideStoreHooks(void) {',
+         'void installSideStoreHooks(void) {\n'
+         '    SSInstallAppNextVPNWizardHook();', 1),
+    ], 'store wizard AppNextVPN hook install')
     log('  extras: icon export/notification/widget/permissions, '
-        'shortcut speed, one-tap update, AppNext2/3 badge icons')
+        'shortcut speed, one-tap update, AppNext2/3 badge icons, '
+        'AppNextVPN settings-bottom + store wizard entry')
 
 
 def step_source_fix(tree):
