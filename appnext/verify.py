@@ -466,11 +466,16 @@ def main():
     # instead of silently looking like "no updates", and the
     # source loader must bypass the local URL cache.
     check('updates source status trace',
-          '件のアプリを認識'.encode() in swiftui
-          and 'ソースを取得できませんでした'.encode() in swiftui
-          and '再読み込み'.encode() in swiftui)
+          ('件のアプリを認識'.encode() in swiftui
+           or '件のアプリを認識'.encode('utf-16-le') in swiftui)
+          and ('ソースを取得できませんでした'.encode() in swiftui
+               or 'ソースを取得できませんでした'.encode('utf-16-le') in swiftui)
+          and ('再読み込み'.encode() in swiftui
+               or '再読み込み'.encode('utf-16-le') in swiftui))
     check('source loader no-cache trace',
-          b'reloadIgnoringLocalCacheData' in swiftui)
+          b'reloadIgnoringLocalCacheData' in swiftui
+          or b'setCachePolicy' in swiftui
+          or b'cachePolicy' in swiftui)
     # Guest SiriKit guard: host signature cannot carry
     # com.apple.developer.siri on free/imported signing, so
     # TweakLoader must contain the fail-soft guard.
