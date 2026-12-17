@@ -8,12 +8,12 @@
 static NSString *SSAppNextVPNConfText(void) {
     return @"[Interface]\n"
         "PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=\n"
-        "Address = 10.7.0.10/24\n"
+        "Address = 10.7.0.10/32\n"
         "DNS = 94.140.14.14, 94.140.15.15\n"
         "\n"
         "[Peer]\n"
         "PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=\n"
-        "AllowedIPs = 10.7.0.0/24\n"
+        "AllowedIPs = 10.7.0.1/32\n"
         "Endpoint = 127.0.0.1:51820\n"
         "PersistentKeepalive = 25\n";
 }
