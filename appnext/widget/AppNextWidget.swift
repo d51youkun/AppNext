@@ -1,6 +1,6 @@
 import WidgetKit
 import SwiftUI
-import Security
+import Foundation
 
 // AppNextウィジェット。表示するアプリはAppNextの設定
 // 「ウィジェット」で選び、アプリグループに保存される。タップで
@@ -28,11 +28,26 @@ enum AppNextWidgetData {
     static func appGroups() -> [String] {
         var groups: [String] = []
         // 自分のentitlementに書かれた実グループ（サフィックス付き）。
-        if let task = SecTaskCreateFromSelf(nil),
-           let value = SecTaskCopyValueForEntitlement(
-               task, "com.apple.security.application-groups" as CFString, nil),
-           let list = value as? [String] {
-            groups.append(contentsOf: list)
+        // SecTask系はiOSのSwift SDKに無いため動的解決する。
+        typealias CreateFn = @convention(c) (UnsafeRawPointer?)
+            -> UnsafeMutableRawPointer?
+        typealias CopyFn = @convention(c) (UnsafeMutableRawPointer, CFString,
+            UnsafeMutablePointer<UnsafeMutableRawPointer?>?)
+            -> UnsafeMutableRawPointer?
+        if let handle = dlopen(nil, RTLD_NOW),
+           let createSym = dlsym(handle, "SecTaskCreateFromSelf"),
+           let copySym = dlsym(handle, "SecTaskCopyValueForEntitlement") {
+            let create = unsafeBitCast(createSym, to: CreateFn.self)
+            let copy = unsafeBitCast(copySym, to: CopyFn.self)
+            if let task = create(nil),
+               let raw = copy(task,
+                   "com.apple.security.application-groups" as CFString, nil) {
+                let value = Unmanaged<CFTypeRef>.fromOpaque(raw)
+                    .takeRetainedValue()
+                if let list = value as? [String] {
+                    groups.append(contentsOf: list)
+                }
+            }
         }
         // フォールバック（旧形式・念のため）。
         for group in ["group.com.SideStore.SideStore",
