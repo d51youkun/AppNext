@@ -438,6 +438,28 @@ def main():
     check('notification forward trace',
           b'AppNextNotificationForward.txt' in swiftui
           and 'ゲストの通知を転送'.encode() in swiftui)
+    # 1.5.1: guest notification forwarding hardening + widget fix.
+    # TweakLoader must carry the always-installed hooks and the
+    # diagnostic log; the widget binary must adopt
+    # containerBackground and read its real (team-suffixed)
+    # app groups from its own entitlements.
+    tweakloader_bin = (blob('Frameworks/TweakLoader.dylib')
+                       if exists('Frameworks/TweakLoader.dylib') else b'')
+    check('notification hook hardening trace',
+          b'AppNextNotificationLog.txt' in tweakloader_bin
+          and b'appnextGuestBundleId' in tweakloader_bin
+          and '転送フック設置'.encode() in tweakloader_bin)
+    check('notification log ui trace',
+          b'AppNextNotificationLog.txt' in swiftui
+          and '転送ログ'.encode() in swiftui)
+    widget_bin = (blob('PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension')
+                  if exists('PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension')
+                  else b'')
+    check('widget containerBackground trace',
+          b'containerBackground' in widget_bin)
+    check('widget app group entitlement trace',
+          b'com.apple.security.application-groups' in widget_bin
+          and b'AppNextWidget' in widget_bin)
     # Guest SiriKit guard: host signature cannot carry
     # com.apple.developer.siri on free/imported signing, so
     # TweakLoader must contain the fail-soft guard.
