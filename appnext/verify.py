@@ -532,6 +532,17 @@ def main():
           and ('AppNextVPN.confを書き出す'.encode() in swiftui
                or 'AppNextVPN.confを書き出す'.encode('utf-16-le')
                in swiftui))
+    # 1.5.5: AdGuard coexistence via DNS. iOS allows one VPN
+    # at a time, so AppNextVPN.conf carries AdGuard DNS and
+    # an encrypted-DNS (DoH) profile export coexists with
+    # the WireGuard tunnel.
+    check('appnextdns trace',
+          b'DNS = 94.140.14.14, 94.140.15.15' in swiftui
+          and b'https://dns.adguard-dns.com/dns-query' in swiftui
+          and b'com.apple.dnsSettings.managed' in swiftui
+          and ('AppNextDNSプロファイルを書き出す'.encode() in swiftui
+               or 'AppNextDNSプロファイルを書き出す'.encode('utf-16-le')
+               in swiftui))
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
