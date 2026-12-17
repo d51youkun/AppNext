@@ -411,30 +411,102 @@ def patch_jit_launch_modal(text, fail):
     # guests get the helper targeted at their LiveProcess PID.
     if 'AppNextBuiltIn' in text or 'runForGuest' in text:
         fail('jit: LCAppListView.swift already patched')
+    # 2026-12-17実機: JITセッション不成立時に待機ダイアログが
+    # 無期限に残り、ゲストが起動しなかった。失敗をダイアログへ
+    # 出し、60秒で時間切れ案内（JITを待たずに起動／やめる）を
+    # 出す。StikDebugイネーブラーでも同じ監視を回し、外部経路で
+    # デバッガ接続したら自動フラグを立てる。
     text = _replace(
         text,
         "        guard let result = await jitAlert.open(), result else {",
-        """        if LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType") == 7 {
-            Task {
-                for _ in 0..<240 {
-                    let ready = await MainActor.run {
-                        AppNextJITCoordinator.shared.sessionEnabled
-                            || (AppNextJITCoordinator.shared.running
-                                && AppNextJITCoordinator.isDebugged)
-                    }
-                    if ready {
-                        await MainActor.run {
-                            jitAlert.close(result: true)
-                        }
-                        return
-                    }
-                    try? await Task.sleep(
-                        nanoseconds: 500_000_000)
+        """        Task {
+            var failureShown = false
+            var timeoutShown = false
+            var modalSeen = false
+            for tick in 0..<720 {
+                let state = await MainActor.run { () -> (Bool, Bool, String, Bool) in
+                    let coordinator = AppNextJITCoordinator.shared
+                    return (jitAlert.show,
+                            coordinator.sessionEnabled
+                                || (coordinator.running
+                                    && AppNextJITCoordinator.isDebugged),
+                            coordinator.running
+                                ? "" : coordinator.lastFailure,
+                            AppNextJITCoordinator.isDebugged)
                 }
+                if state.0 {
+                    modalSeen = true
+                } else if modalSeen || tick > 20 {
+                    return
+                } else {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
+                let enabler = LCUtils.appGroupUserDefault
+                    .integer(forKey: "LCJITEnablerType")
+                if enabler == 7 && state.1 {
+                    await MainActor.run { jitAlert.close(result: true) }
+                    return
+                }
+                if enabler != 7 && state.3 {
+                    await MainActor.run {
+                        AppNextJITCoordinator.shared
+                            .noteExternalJITSuccess()
+                    }
+                    return
+                }
+                if enabler == 7 && !failureShown
+                    && !state.2.isEmpty {
+                    failureShown = true
+                    await MainActor.run {
+                        self.jitLog += "⚠️ JIT取得に失敗しました: "
+                            + state.2
+                            + "\\n下の「JITを待たずに起動」で"
+                            + "JITなし起動、「やめる」で中止できます。\\n"
+                    }
+                }
+                if tick == 120 && !timeoutShown {
+                    timeoutShown = true
+                    await MainActor.run {
+                        self.jitLog += "⏰ 60秒待ってもJITが成立"
+                            + "しませんでした。StikDebug側が進んで"
+                            + "いない場合は、下の「JITを待たずに"
+                            + "起動」でJITなし起動するか、「やめる」"
+                            + "で中止して設定→JIT有効化の診断ログを"
+                            + "確認してください。\\n"
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
         guard let result = await jitAlert.open(), result else {""",
         1, 'LCAppListView jitLaunch auto-confirm', fail)
+    # Modal escape buttons (launch without waiting / abort), so a
+    # failed or stuck JIT session never blocks the guest forever.
+    text = _replace(
+        text,
+        """                    HStack {
+                        Text(jitLog)""",
+        """                    VStack(spacing: 8) {
+                        Button {
+                            jitAlert.close(result: true)
+                        } label: {
+                            Text("JITを待たずに起動")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button(role: .cancel) {
+                            jitAlert.close(result: false)
+                        } label: {
+                            Text("やめる（起動しない）")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical)
+                    HStack {
+                        Text(jitLog)""",
+        1, 'LCAppListView JIT modal escape buttons', fail)
     text = _replace(
         text,
         """    func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
@@ -479,10 +551,9 @@ def patch_auto_guest_jit(text, fail):
         "                appInfo.isJITNeeded = true\n"
         "                appInfo.save()\n"
         "            }\n"
-        "            LCUtils.appGroupUserDefault.set(true,"
-        " forKey: \"AppNextJITAutoGuestLaunch\")\n"
-        "            LCUtils.appGroupUserDefault.set(true,"
-        " forKey: \"AppNextJITAutoEnable\")\n"
+        # 全体自動フラグは試行開始では立てない（失敗した1回で
+        # 全ゲストがJIT待ちになるため）。成功時（coordinator
+        # finish）かCS_DEBUGGED検知でだけ立てる。
         "        }\n",
         1, 'LCAppModel auto guest JIT', fail)
 
