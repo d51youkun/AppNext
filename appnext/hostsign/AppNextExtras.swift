@@ -274,6 +274,7 @@ struct AppNextNotificationView: View {
     @State private var statusText = "確認中…"
     @State private var forward = AppNextNotificationForward.isEnabled
     @State private var message = ""
+    @State private var logText = ""
 
     var body: some View {
         List {
@@ -286,6 +287,16 @@ struct AppNextNotificationView: View {
                 Button("テスト通知を送る（5秒後）") { testNotification() }
                 if !message.isEmpty { Text(message).font(.footnote).foregroundColor(.secondary) }
             }
+            Section(header: Text("転送ログ（直近）")) {
+                if logText.isEmpty {
+                    Text("まだ記録がありません。ゲストアプリを開いて通知が来る場面を作ると、ここに転送の記録が残ります。")
+                        .font(.footnote).foregroundColor(.secondary)
+                } else {
+                    Text(logText).font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                Button("ログを読み直す") { loadLog() }
+            }
             Section {
                 Toggle("ゲストの通知を転送", isOn: $forward)
                     .onChange(of: forward) { AppNextNotificationForward.setEnabled($0) }
@@ -294,9 +305,19 @@ struct AppNextNotificationView: View {
             }
         }
         .navigationTitle("通知")
-        .onAppear { refresh() }
+        .onAppear { refresh(); loadLog() }
     }
 
+    private func loadLog() {
+        guard let folder = LCSharedUtils.appGroupPath()?
+                .appendingPathComponent("LiveContainer", isDirectory: true),
+              let text = try? String(
+                contentsOf: folder.appendingPathComponent(
+                    "AppNextNotificationLog.txt"), encoding: .utf8)
+        else { logText = ""; return }
+        logText = text.split(separator: "\n").suffix(12)
+            .joined(separator: "\n")
+    }
     private func refresh() {
         UNUserNotificationCenter.current().getNotificationSettings { s in
             DispatchQueue.main.async {
@@ -347,7 +368,9 @@ enum AppNextWidgetStore {
         var list: [[String: Any]] = []
         for (i, entry) in entries.enumerated() {
             var iconName = ""
-            if let icon = entry.icon, let data = icon.pngData() {
+            // ウィジェットのメモリ上限対策で180pxへ縮小して保存。
+            if let icon = entry.icon,
+               let data = AppNextWidgetStore.resizedPNG(icon) {
                 iconName = "icon\(i).png"
                 try? data.write(to: folder.appendingPathComponent(iconName))
             }
@@ -359,6 +382,15 @@ enum AppNextWidgetStore {
             try? data.write(to: folder.appendingPathComponent("apps.json"))
         }
         WidgetCenter.shared.reloadAllTimelines()
+    }
+    static func resizedPNG(_ icon: UIImage) -> Data? {
+        let side: CGFloat = 180
+        let size = CGSize(width: side, height: side)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { _ in
+            icon.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return image.pngData()
     }
 }
 
