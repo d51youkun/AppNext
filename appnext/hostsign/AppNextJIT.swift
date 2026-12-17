@@ -1370,15 +1370,16 @@ extension AppNextJITCoordinator: NSXPCListenerDelegate,
 
 // MARK: - View (inserted into AppNextSignView)
 
-struct AppNextJITSection: View {
+/// AppNextVPN / AppNextDNS box, shared by the JIT menu,
+/// the bottom of Settings, and reachable from the store
+/// start wizard guidance. Export + instructions only; the
+/// answering server is started on appear.
+struct AppNextVPNBoxView: View {
     @StateObject private var jit = AppNextJITCoordinator.shared
-    @State private var guests: [AppNextJITCoordinator.GuestApp] = []
-    @State private var importingPairing = false
-    @State private var importingScript = false
     @State private var vpnConfURL: URL?
     @State private var sharingVPNConf = false
 
-    private var appNextVPNBox: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("AppNextVPN＋AppNextDNS（AdGuard併用）")
                 .font(.headline)
@@ -1440,7 +1441,40 @@ struct AppNextJITSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground))
         .cornerRadius(10)
+        .sheet(isPresented: $sharingVPNConf) {
+            if let vpnConfURL {
+                AppNextShareSheet(url: vpnConfURL)
+            }
+        }
     }
+}
+
+/// Full-screen AppNextVPN page (Settings bottom entry).
+struct AppNextVPNView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                AppNextVPNBoxView()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle("AppNextVPN")
+        .tint(Color(red: 0, green: 122.0 / 255.0, blue: 1))
+        .onAppear {
+            AppNextJITCoordinator.shared
+                .startAppNextVPNServerIfNeeded()
+            AppNextJITCoordinator.shared.refreshPreflight()
+        }
+    }
+}
+
+struct AppNextJITSection: View {
+    @StateObject private var jit = AppNextJITCoordinator.shared
+    @State private var guests: [AppNextJITCoordinator.GuestApp] = []
+    @State private var importingPairing = false
+    @State private var importingScript = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1673,15 +1707,10 @@ struct AppNextJITSection: View {
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            appNextVPNBox
+            AppNextVPNBoxView()
 
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $sharingVPNConf) {
-            if let vpnConfURL {
-                AppNextShareSheet(url: vpnConfURL)
-            }
-        }
         .fileImporter(isPresented: $importingPairing,
                       allowedContentTypes: [.propertyList, .data]) { result in
             if case .success(let url) = result {
@@ -1699,7 +1728,6 @@ struct AppNextJITSection: View {
         .onAppear {
             guests = AppNextJITCoordinator.guestApps()
             jit.seedBuiltInEnablerIfNeeded()
-            vpnConfURL = jit.writeAppNextVPNConfig()
             jit.startAppNextVPNServerIfNeeded()
             jit.refreshPreflight()
             jit.startStatusPolling()
