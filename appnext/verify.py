@@ -448,7 +448,8 @@ def main():
     check('notification hook hardening trace',
           b'AppNextNotificationLog.txt' in tweakloader_bin
           and b'appnextGuestBundleId' in tweakloader_bin
-          and '転送フック設置'.encode() in tweakloader_bin)
+          and ('転送フック設置'.encode() in tweakloader_bin
+               or '転送フック設置'.encode('utf-16-le') in tweakloader_bin))
     check('notification log ui trace',
           b'AppNextNotificationLog.txt' in swiftui
           and '転送ログ'.encode() in swiftui)
