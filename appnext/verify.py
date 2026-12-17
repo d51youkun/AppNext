@@ -531,8 +531,8 @@ def main():
     # LocalDevVPN). Config export + EMProxy answering server
     # traces; the conf itself is generated on device.
     check('appnextvpn trace',
-          b'10.7.0.10/24' in swiftui
-          and b'AllowedIPs = 10.7.0.0/24' in swiftui
+          b'10.7.0.10/32' in swiftui
+          and b'AllowedIPs = 10.7.0.1/32' in swiftui
           and b'Endpoint = 127.0.0.1:51820' in swiftui
           and ('AppNextVPN.confを書き出す'.encode() in swiftui
                or 'AppNextVPN.confを書き出す'.encode('utf-16-le')
