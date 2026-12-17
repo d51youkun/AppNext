@@ -408,6 +408,11 @@ def main():
           '証明書'.encode('utf-8') in support or
           '証明書'.encode('utf-16-le') in support)
     check('no store color hook', b'hook_colorNamed' not in support)
+    # 1.5.5: store start-wizard AppNextVPN button hook.
+    check('store wizard appnextvpn trace',
+          b'appnextVPNWizardTapped' in support
+          and b'AppNextVPN.conf' in support
+          and b'dns.adguard-dns.com' in support)
     check('updates tab trace',
           'アップデート'.encode() in blob('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI')
           if exists('Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI') else False)
@@ -542,7 +547,8 @@ def main():
           and b'com.apple.dnsSettings.managed' in swiftui
           and ('AppNextDNSプロファイルを書き出す'.encode() in swiftui
                or 'AppNextDNSプロファイルを書き出す'.encode('utf-16-le')
-               in swiftui))
+               in swiftui)
+          and b'AppNextVPNView' in swiftui)
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
