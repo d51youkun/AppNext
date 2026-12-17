@@ -175,7 +175,7 @@ static BOOL SSViewTreeHasWelcomeText(UIView *view) {
 
 @end
 
-static void SSInstallAppNextVPNWizardHook(void) {
+void SSInstallAppNextVPNWizardHook(void) {
     swizzle(UIViewController.class,
             @selector(viewDidAppear:),
             @selector(hook_appnextVPN_viewDidAppear:));
