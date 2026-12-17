@@ -52,7 +52,9 @@
 
 import Foundation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
+import Minimuxer
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -101,6 +103,12 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     private var enablePurpose = ""
     @Published var preflightText = ""
     @Published var vpnProbeText = ""
+    /// AppNextVPN (WireGuard loopback) server state, shown in
+    /// the JIT section. The server is minimuxer's EMProxy,
+    /// already linked into the host for signing/installing.
+    @Published var vpnServerText = ""
+    private var vpnServerAttempted = false
+    private var vpnServerRunning = false
     /// Live CS_DEBUGGED state, refreshed by polling. The view must
     /// read this published value, not the static check directly:
     /// a static read never re-renders, so the status stayed
@@ -691,7 +699,98 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         appendDiagnostic("外部経路でデバッガ接続を確認（次回から自動）")
     }
 
+    // MARK: - AppNextVPN (WireGuard loopback, LocalDevVPN代替)
+    //
+    // LocalDevVPN was removed from the App Store (2026-12).
+    // WireGuard alone cannot hand packets back to this device:
+    // an app must answer as the WireGuard server at
+    // 127.0.0.1:51820 and reflect tunnel packets (swap the
+    // IPv4 source/destination) so connections to 10.7.0.1 land
+    // on this device's own services (lockdown / RemotePairing
+    // / debugserver), exactly as SideStore's em_proxy does.
+    // minimuxer already ships that server (EMProxy) and is
+    // linked into the host, so AppNext answers it itself; no
+    // external server and no bundled WireGuard app (the free
+    // App Store WireGuard app imports AppNextVPN.conf).
+    //
+    // Address design matches the existing detection: tunnel
+    // interface 10.7.0.10/24 (utun IPv4 + 10.7. range), device
+    // address 10.7.0.1, AllowedIPs 10.7.0.0/24 only, so normal
+    // traffic and DNS never enter the tunnel. The keys are
+    // em_proxy's fixed, published pair (the same tunnel as
+    // SideStore.conf): the socket listens only on 127.0.0.1
+    // and the tunnel can only reach this same device, so the
+    // keys are not a secret; device-generated keys would not
+    // handshake with the built-in server. Nothing is sent to
+    // any external server.
+    static let appNextVPNConfigText = """
+    [Interface]
+    PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
+    Address = 10.7.0.10/24
+
+    [Peer]
+    PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
+    AllowedIPs = 10.7.0.0/24
+    Endpoint = 127.0.0.1:51820
+    PersistentKeepalive = 25
+    """
+
+    /// Write AppNextVPN.conf into Documents for the share
+    /// sheet (Files app / WireGuard import).
+    func writeAppNextVPNConfig() -> URL? {
+        let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        let url = documents.appendingPathComponent("AppNextVPN.conf")
+        do {
+            try (Self.appNextVPNConfigText + "\n").write(
+                to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            vpnServerText = "⚠️ AppNextVPN.confを書き出せませんでした: "
+                + error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Start the loopback WireGuard server once per process
+    /// (manual retry resets the attempt flag). Binding happens
+    /// at the start of EMProxy.start; its handshake probe may
+    /// take a few seconds when WireGuard is still off, so this
+    /// runs in the background and never blocks JIT launch.
+    func startAppNextVPNServerIfNeeded(manual: Bool = false) {
+        if manual { vpnServerAttempted = false }
+        guard !vpnServerAttempted, !vpnServerRunning else { return }
+        vpnServerAttempted = true
+        vpnServerText = "AppNextVPNサーバーを開始しています…"
+        Task {
+            Minimuxer.shared.emproxy.setHandshakeClient(
+                host: "10.7.0.1", port: 62078, enabled: true)
+            do {
+                try await Minimuxer.shared.emproxy.start(
+                    host: "127.0.0.1", port: 51820)
+                self.vpnServerRunning = true
+                self.vpnServerText =
+                    "✅ AppNextVPNサーバー待受中（127.0.0.1:51820）"
+                self.appendDiagnostic(
+                    "AppNextVPNサーバー待受中（127.0.0.1:51820）")
+                self.refreshPreflight()
+            } catch {
+                // Another app (AppNextStore's EMProxy toggle,
+                // SideStore, ...) may already be answering the
+                // same tunnel; that still works for JIT.
+                self.vpnServerText =
+                    "⚠️ AppNextVPNサーバーを開始できませんでした"
+                    + "（他のアプリが応答中の場合はそのまま使えます）: "
+                    + error.localizedDescription
+                self.appendDiagnostic(
+                    "AppNextVPNサーバー開始失敗: "
+                    + error.localizedDescription)
+            }
+        }
+    }
+
     func refreshPreflight() {
+        startAppNextVPNServerIfNeeded()
         loadDiagnostic()
         debugged = Self.isDebugged
         var lines: [String] = []
@@ -725,12 +824,14 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
               + "下のボタンで内蔵JITに切り替えられます")
         let tunnels = Self.tunnelInterfaces()
         if tunnels.isEmpty {
-            lines.append("⚠️ LocalDevVPN: トンネルを検出できませんでした。"
+            lines.append("⚠️ VPNトンネル: 検出できませんでした。"
+                         + "WireGuardでAppNextVPNをオンにするか、"
                          + "LocalDevVPNをオンにしてください")
         } else {
             let desc = tunnels.map { "\($0.name) \($0.ip)" }
                 .joined(separator: ", ")
-            lines.append("✅ LocalDevVPN: トンネル検出（\(desc)）")
+            lines.append("✅ VPNトンネル検出"
+                         + "（AppNextVPN／LocalDevVPN: \(desc)）")
         }
         if !vpnProbeText.isEmpty {
             lines.append(vpnProbeText)
@@ -751,7 +852,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         lastProbeAt = Date()
         var candidates: [String] = []
         for ip in Self.tunnelInterfaces().map({ $0.ip })
-            + ["10.7.0.1", "10.7.1.1", "10.7.1.2"]
+            + ["10.7.0.1", "10.7.0.10", "10.7.1.1", "10.7.1.2"]
         where !candidates.contains(ip) {
             candidates.append(ip)
         }
@@ -769,9 +870,10 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             await MainActor.run {
                 self.probing = false
                 let text = reached.map {
-                    "✅ LocalDevVPN到達確認: OK（\($0)）"
-                } ?? "LocalDevVPN到達確認: 応答なし（参考表示。"
-                    + "LocalDevVPNとWi-Fiを確認してください）"
+                    "✅ VPN到達確認（AppNextVPN／LocalDevVPN）: OK（\($0)）"
+                } ?? "VPN到達確認（AppNextVPN／LocalDevVPN）: 応答なし"
+                    + "（参考表示。AppNextVPN／LocalDevVPNと"
+                    + "Wi-Fiを確認してください）"
                 if text != self.vpnProbeText {
                     self.vpnProbeText = text
                     self.refreshPreflight()
@@ -873,7 +975,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                 guard let self, !self.finished else { return }
                 self.finish(ok: false,
                             message: "ヘルパーが終了しました。"
-                                + "LocalDevVPNの接続とペアリングファイルを"
+                                + "AppNextVPN／LocalDevVPNの接続とペアリングファイルを"
                                 + "確認して、もう一度試してください")
             }
         }
@@ -967,7 +1069,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                 guard let self, !self.finished else { return }
                 self.ext?._kill(9)
                 self.finish(ok: false,
-                            message: "時間切れです。LocalDevVPNと"
+                            message: "時間切れです。AppNextVPN／LocalDevVPNと"
                                 + "ネットワークを確認してください")
             }
             overallWatchdog = overall
@@ -1083,9 +1185,9 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                     ?? (event["error"] as? String)
                     ?? "失敗しました"
                 if (event["readiness"] as? String) == "unreachable" {
-                    message += "\nLocalDevVPNがオンか、Wi-Fiに接続して"
+                    message += "\nAppNextVPN（WireGuard）かLocalDevVPNがオンか、Wi-Fiに接続して"
                         + "いるか確認してください。Wi-Fiがない場合は"
-                        + "モバイルデータ通信をオンにしてLocalDevVPNを"
+                        + "モバイルデータ通信をオンにしてVPNを"
                         + "接続し、機内モードをオンにしてから戻って"
                         + "ください"
                 }
@@ -1187,6 +1289,8 @@ struct AppNextJITSection: View {
     @State private var guests: [AppNextJITCoordinator.GuestApp] = []
     @State private var importingPairing = false
     @State private var importingScript = false
+    @State private var vpnConfURL: URL?
+    @State private var sharingVPNConf = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1401,7 +1505,8 @@ struct AppNextJITSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemGroupedBackground))
             .cornerRadius(10)
-            Text("LocalDevVPNをオンにし、ペアリングファイルがある状態で"
+            Text("AppNextVPN（WireGuard）かLocalDevVPNをオンにし、"
+                 + "ペアリングファイルがある状態で"
                  + "使います。StikDebugを開かずにJITを付けます。"
                          + "TXM搭載機では、ゲストアプリの起動と同時に"
                  + "スクリプトが動く必要があります。1度有効化"
@@ -1418,8 +1523,52 @@ struct AppNextJITSection: View {
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("AppNextVPN（WireGuard）")
+                    .font(.headline)
+                Text("LocalDevVPNがApp Storeから消えた代替です。"
+                     + "①下のボタンでAppNextVPN.confを書き出す "
+                     + "②無料のWireGuardアプリで読み込む"
+                     + "（＋→ファイルまたはアーカイブから作成） "
+                     + "③WireGuardでAppNextVPNをオンにする "
+                     + "④AppNextに戻ってJIT有効化。"
+                     + "WireGuardアプリ自体は同梱していません。"
+                     + "LocalDevVPNが入っている場合はそちらでも"
+                     + "使えます。AppNextを開いている間だけ"
+                     + "AppNextがVPNの応答をします。"
+                     + "通常の通信とDNSはVPNを通りません。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !jit.vpnServerText.isEmpty {
+                    Text(jit.vpnServerText)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 12) {
+                    Button("AppNextVPN.confを書き出す") {
+                        if let url = jit.writeAppNextVPNConfig() {
+                            vpnConfURL = url
+                            sharingVPNConf = true
+                        }
+                    }
+                    Button("VPNサーバーを開始") {
+                        jit.startAppNextVPNServerIfNeeded(manual: true)
+                    }
+                }
+                .font(.footnote)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground))
+            .cornerRadius(10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: $sharingVPNConf) {
+            if let vpnConfURL {
+                AppNextShareSheet(items: [vpnConfURL])
+            }
+        }
         .fileImporter(isPresented: $importingPairing,
                       allowedContentTypes: [.propertyList, .data]) { result in
             if case .success(let url) = result {
@@ -1437,10 +1586,26 @@ struct AppNextJITSection: View {
         .onAppear {
             guests = AppNextJITCoordinator.guestApps()
             jit.seedBuiltInEnablerIfNeeded()
+            vpnConfURL = jit.writeAppNextVPNConfig()
+            jit.startAppNextVPNServerIfNeeded()
             jit.refreshPreflight()
             jit.startStatusPolling()
             jit.autoEnableIfNeeded()
         }
         .onDisappear { jit.stopStatusPolling() }
     }
+}
+
+/// Minimal share sheet for AppNextVPN.conf (Files / WireGuard).
+struct AppNextShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(
+        context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items,
+                                 applicationActivities: nil)
+    }
+
+    func updateUIViewController(
+        _ controller: UIActivityViewController, context: Context) {}
 }
