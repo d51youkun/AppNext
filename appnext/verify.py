@@ -489,6 +489,14 @@ def main():
            or 'デバッグ接続が切れました'.encode('utf-16-le') in swiftui)
           and ('応答しませんでした'.encode() in swiftui
                or '応答しませんでした'.encode('utf-16-le') in swiftui))
+    # 1.5.4: explicit per-app JIT OFF must win over the global
+    # auto flag (YouTube toggle flipped back ON + black screen).
+    check('jit explicit off trace',
+          b'AppNextJITExplicitOff' in swiftui
+          and ('明示OFF'.encode() in swiftui
+               or '明示OFF'.encode('utf-16-le') in swiftui)
+          and ('JIT判定'.encode() in swiftui
+               or 'JIT判定'.encode('utf-16-le') in swiftui))
     check('source loader no-cache trace',
           b'reloadIgnoringLocalCacheData' in swiftui
           or b'setCachePolicy' in swiftui
