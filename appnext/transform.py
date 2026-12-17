@@ -1641,6 +1641,7 @@ def step_extras(tree, hostsign_dir):
     open(hooks_path, 'w', encoding='utf-8').write(hooks)
     replace_in_file(hooks_path, [
         ('void installSideStoreHooks(void) {',
+         'void SSInstallAppNextVPNWizardHook(void);\n'
          'void installSideStoreHooks(void) {\n'
          '    SSInstallAppNextVPNWizardHook();', 1),
     ], 'store wizard AppNextVPN hook install')
