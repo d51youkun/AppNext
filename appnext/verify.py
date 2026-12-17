@@ -461,6 +461,16 @@ def main():
     check('widget app group entitlement trace',
           b'com.apple.security.application-groups' in widget_bin
           and b'AppNextWidget' in widget_bin)
+    # 1.5.2: updates tab source recognition. The tab must show
+    # per-source status (recognized count / error + retry)
+    # instead of silently looking like "no updates", and the
+    # source loader must bypass the local URL cache.
+    check('updates source status trace',
+          '件のアプリを認識'.encode() in swiftui
+          and 'ソースを取得できませんでした'.encode() in swiftui
+          and '再読み込み'.encode() in swiftui)
+    check('source loader no-cache trace',
+          b'reloadIgnoringLocalCacheData' in swiftui)
     # Guest SiriKit guard: host signature cannot carry
     # com.apple.developer.siri on free/imported signing, so
     # TweakLoader must contain the fail-soft guard.
