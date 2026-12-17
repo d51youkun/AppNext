@@ -1292,6 +1292,48 @@ struct AppNextJITSection: View {
     @State private var vpnConfURL: URL?
     @State private var sharingVPNConf = false
 
+    private var appNextVPNBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("AppNextVPN（WireGuard）")
+                .font(.headline)
+            Text("LocalDevVPNがApp Storeから消えた代替です。"
+                 + "①下のボタンでAppNextVPN.confを書き出す "
+                 + "②無料のWireGuardアプリで読み込む"
+                 + "（＋→ファイルまたはアーカイブから作成） "
+                 + "③WireGuardでAppNextVPNをオンにする "
+                 + "④AppNextに戻ってJIT有効化。"
+                 + "WireGuardアプリ自体は同梱していません。"
+                 + "LocalDevVPNが入っている場合はそちらでも"
+                 + "使えます。AppNextを開いている間だけ"
+                 + "AppNextがVPNの応答をします。"
+                 + "通常の通信とDNSはVPNを通りません。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !jit.vpnServerText.isEmpty {
+                Text(jit.vpnServerText)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                Button("AppNextVPN.confを書き出す") {
+                    if let url = jit.writeAppNextVPNConfig() {
+                        vpnConfURL = url
+                        sharingVPNConf = true
+                    }
+                }
+                Button("VPNサーバーを開始") {
+                    jit.startAppNextVPNServerIfNeeded(manual: true)
+                }
+            }
+            .font(.footnote)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .cornerRadius(10)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(AppNextJITCoordinator.isAppNext2Container
@@ -1523,50 +1565,13 @@ struct AppNextJITSection: View {
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("AppNextVPN（WireGuard）")
-                    .font(.headline)
-                Text("LocalDevVPNがApp Storeから消えた代替です。"
-                     + "①下のボタンでAppNextVPN.confを書き出す "
-                     + "②無料のWireGuardアプリで読み込む"
-                     + "（＋→ファイルまたはアーカイブから作成） "
-                     + "③WireGuardでAppNextVPNをオンにする "
-                     + "④AppNextに戻ってJIT有効化。"
-                     + "WireGuardアプリ自体は同梱していません。"
-                     + "LocalDevVPNが入っている場合はそちらでも"
-                     + "使えます。AppNextを開いている間だけ"
-                     + "AppNextがVPNの応答をします。"
-                     + "通常の通信とDNSはVPNを通りません。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !jit.vpnServerText.isEmpty {
-                    Text(jit.vpnServerText)
-                        .font(.footnote)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 12) {
-                    Button("AppNextVPN.confを書き出す") {
-                        if let url = jit.writeAppNextVPNConfig() {
-                            vpnConfURL = url
-                            sharingVPNConf = true
-                        }
-                    }
-                    Button("VPNサーバーを開始") {
-                        jit.startAppNextVPNServerIfNeeded(manual: true)
-                    }
-                }
-                .font(.footnote)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground))
-            .cornerRadius(10)
+            appNextVPNBox
+
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $sharingVPNConf) {
             if let vpnConfURL {
-                AppNextShareSheet(items: [vpnConfURL])
+                AppNextShareSheet(url: vpnConfURL)
             }
         }
         .fileImporter(isPresented: $importingPairing,
@@ -1596,16 +1601,3 @@ struct AppNextJITSection: View {
     }
 }
 
-/// Minimal share sheet for AppNextVPN.conf (Files / WireGuard).
-struct AppNextShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(
-        context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items,
-                                 applicationActivities: nil)
-    }
-
-    func updateUIViewController(
-        _ controller: UIActivityViewController, context: Context) {}
-}
