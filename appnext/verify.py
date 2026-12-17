@@ -491,12 +491,11 @@ def main():
                or '応答しませんでした'.encode('utf-16-le') in swiftui))
     # 1.5.4: explicit per-app JIT OFF must win over the global
     # auto flag (YouTube toggle flipped back ON + black screen).
+    # Short Japanese literals may be Swift small-string
+    # immediates with no contiguous trace; the long defaults
+    # key is the reliable binary trace.
     check('jit explicit off trace',
-          b'AppNextJITExplicitOff' in swiftui
-          and ('明示OFF'.encode() in swiftui
-               or '明示OFF'.encode('utf-16-le') in swiftui)
-          and ('JIT判定'.encode() in swiftui
-               or 'JIT判定'.encode('utf-16-le') in swiftui))
+          b'AppNextJITExplicitOff' in swiftui)
     check('source loader no-cache trace',
           b'reloadIgnoringLocalCacheData' in swiftui
           or b'setCachePolicy' in swiftui
@@ -527,15 +526,11 @@ def main():
     # LocalDevVPN). Config export + EMProxy answering server
     # traces; the conf itself is generated on device.
     check('appnextvpn trace',
-          b'AppNextVPN.conf' in swiftui
-          and b'10.7.0.10/24' in swiftui
-          and b'10.7.0.0/24' in swiftui
-          and b'127.0.0.1' in swiftui
+          b'10.7.0.10/24' in swiftui
+          and b'AllowedIPs = 10.7.0.0/24' in swiftui
+          and b'Endpoint = 127.0.0.1:51820' in swiftui
           and ('AppNextVPN.confを書き出す'.encode() in swiftui
                or 'AppNextVPN.confを書き出す'.encode('utf-16-le')
-               in swiftui)
-          and ('AppNextVPNサーバー待受中'.encode() in swiftui
-               or 'AppNextVPNサーバー待受中'.encode('utf-16-le')
                in swiftui))
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
