@@ -532,21 +532,63 @@ def patch_auto_guest_jit(text, fail):
     # The script needs no placement step here: runForGuest falls
     # back to the bundled universal.js, and the coordinator copies
     # it to Documents/shared storage automatically.
+    #
+    # Explicit per-app OFF wins over every automatic path
+    # (2026-12-17 video: YouTube's 「JITで起動」 was turned OFF
+    # by hand, yet the global auto flag forced JIT on the next
+    # launch and saved isJITNeeded=true again, so the toggle
+    # flipped back ON and the guest black-screened). The toggle
+    # now records AppNextJITExplicitOff in the guest's
+    # LCAppInfo.plist; the launch decision excludes such guests
+    # from the global auto flag and never writes isJITNeeded
+    # back. Turning the toggle ON clears the explicit OFF.
+    # A deep-link jit=true/false (forceJIT) still wins for that
+    # one launch, without rewriting the saved setting.
     if 'autoGuestJITEnabled' in text:
         fail('jit: LCAppModel.swift already patched')
+    text = _replace(
+        text,
+        "    @Published var uiIsJITNeeded : Bool {\n"
+        "        didSet {\n"
+        "            appInfo.isJITNeeded = uiIsJITNeeded\n"
+        "        }\n"
+        "    }\n",
+        "    @Published var uiIsJITNeeded : Bool {\n"
+        "        didSet {\n"
+        "            appInfo.isJITNeeded = uiIsJITNeeded\n"
+        "            // 明示OFFは自動JITより優先する（自動でONに"
+        "戻さない）。\n"
+        "            appInfo.info().setValue(\n"
+        "                NSNumber(value: !uiIsJITNeeded),\n"
+        "                forKey: \"AppNextJITExplicitOff\")\n"
+        "            appInfo.save()\n"
+        "        }\n"
+        "    }\n",
+        1, 'LCAppModel JIT explicit off toggle', fail)
     return _replace(
         text,
         "        var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit\n",
         "        var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit\n"
-        "        if bundleIdOverride == nil"
-        " && AppNextJITCoordinator.autoGuestJITEnabled {\n"
+        "        let appNextJITExplicitOff =\n"
+        "            (appInfo.info()[\"AppNextJITExplicitOff\"]"
+        " as? Bool) ?? false\n"
+        "        var appNextJITReason = appInfo.isJITNeeded\n"
+        "            ? \"明示ON\" : \"通常\"\n"
+        "        if appNextJITExplicitOff && !appInfo.is32bit {\n"
+        "            jitNeeded = false\n"
+        "            appNextJITReason = \"明示OFF\"\n"
+        "        } else if bundleIdOverride == nil\n"
+        "            && AppNextJITCoordinator.autoGuestJITEnabled {\n"
+        "            if !jitNeeded { appNextJITReason = \"自動\" }\n"
         "            jitNeeded = true\n"
         "        }\n"
         # 一度JITで起動したアプリは次回から自動でJIT起動
         # (2026-12-17)。従来の自動フラグは内蔵JITの成功時だけ
         # 立ち、StikDebug経由や手動「JITで起動」では立たなかった
-        # ため、ゲスト単位でも保持する。
-        "        if jitNeeded && bundleIdOverride == nil {\n"
+        # ため、ゲスト単位でも保持する。明示OFFのゲストには
+        # 書き戻さない。
+        "        if jitNeeded && bundleIdOverride == nil\n"
+        "            && !appNextJITExplicitOff {\n"
         "            if !appInfo.isJITNeeded {\n"
         "                appInfo.isJITNeeded = true\n"
         "                appInfo.save()\n"
@@ -554,6 +596,19 @@ def patch_auto_guest_jit(text, fail):
         # 全体自動フラグは試行開始では立てない（失敗した1回で
         # 全ゲストがJIT待ちになるため）。成功時（coordinator
         # finish）かCS_DEBUGGED検知でだけ立てる。
+        "        }\n"
+        "        if let forceJIT {\n"
+        "            appNextJITReason = forceJIT"
+        " ? \"指定ON\" : \"指定OFF\"\n"
+        "        }\n"
+        "        if bundleIdOverride == nil {\n"
+        "            let appNextJITLogLine = \"JIT判定 \"\n"
+        "                + appInfo.displayName() + \": \"\n"
+        "                + appNextJITReason\n"
+        "            DispatchQueue.main.async {\n"
+        "                AppNextJITCoordinator.shared\n"
+        "                    .appendDiagnostic(appNextJITLogLine)\n"
+        "            }\n"
         "        }\n",
         1, 'LCAppModel auto guest JIT', fail)
 
