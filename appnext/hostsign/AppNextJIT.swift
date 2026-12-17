@@ -92,6 +92,10 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// "failed, retryable" instead of contradicting the warning
     /// with a stale CS_DEBUGGED-based "JIT有効" (2026-12-13 video).
     @Published var lastFailure = ""
+    /// 直近のJIT試行結果（成功／失敗理由／時間切れ）。設定画面に
+    /// 表示し、アプリグループのログファイルにも残す
+    /// （2026-12-17: 失敗理由が見えず切り分けできなかった）。
+    @Published var diagnosticText = ""
     /// What the running enable is for: standalone attach, an
     /// in-process guest launch, or a multitask guest PID.
     private var enablePurpose = ""
@@ -639,7 +643,52 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         return (best.0, best.1)
     }
 
+    /// JIT試行の結果を1行追記する（直近40行保持）。
+    /// ペアリングデータ等の秘密は書かない。
+    func appendDiagnostic(_ line: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let entry = "[\(stamp)] \(line)"
+        var lines = diagnosticText.isEmpty
+            ? [] : diagnosticText.components(separatedBy: "\n")
+        lines.append(entry)
+        if lines.count > 40 { lines.removeFirst(lines.count - 40) }
+        diagnosticText = lines.joined(separator: "\n")
+        if let shared = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier:
+                LCSharedUtils.appGroupID()) {
+            let dir = shared.appendingPathComponent(
+                "LiveContainer", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: true)
+            try? diagnosticText.write(
+                to: dir.appendingPathComponent("AppNextJITLog.txt"),
+                atomically: true, encoding: .utf8)
+        }
+    }
+
+    func loadDiagnostic() {
+        guard diagnosticText.isEmpty,
+              let shared = FileManager.default.containerURL(
+                  forSecurityApplicationGroupIdentifier:
+                      LCSharedUtils.appGroupID()),
+              let text = try? String(
+                  contentsOf: shared.appendingPathComponent(
+                      "LiveContainer/AppNextJITLog.txt"),
+                  encoding: .utf8) else { return }
+        diagnosticText = text
+    }
+
+    /// StikDebug等の外部経路でJITが付いたことを記録し、
+    /// 次回から自動にする（失敗経路では呼ばない）。
+    func noteExternalJITSuccess() {
+        if !autoEnable { autoEnable = true }
+        LCUtils.appGroupUserDefault.set(
+            true, forKey: "AppNextJITAutoGuestLaunch")
+        appendDiagnostic("外部経路でデバッガ接続を確認（次回から自動）")
+    }
+
     func refreshPreflight() {
+        loadDiagnostic()
         debugged = Self.isDebugged
         var lines: [String] = []
         if #available(iOS 17.4, *) {
@@ -1003,13 +1052,21 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             // so the next guest launch can succeed. Guidance
             // names the concrete next step.
             ext?._kill(9)
+            let reason = event["reason"] as? String ?? ""
+            let detail = reason == "notConnected"
+                ? "デバッグ接続が切れました（NotConnected）。"
+                  + "ゲスト側のJIT割り当て（brk）が始まる前に"
+                  + "接続が落ちています。"
+                : "ゲスト側がJIT割り当て（brk）に応答しませんでした"
+                  + "（レジスタ取得失敗が続いたため停止）。"
             finish(ok: false,
-                   message: "JITスクリプトが応答を得られず停止しました。"
+                   message: "JIT取得に失敗しました。" + detail
                        + "TXM搭載機では、ゲストアプリの起動と同時に"
                        + "スクリプトが動く必要があります。ゲストアプリを"
                        + "起動し直してください（自動でJIT起動し、"
                        + "スクリプトも自動で適用されます）。"
-                       + "自動有効化はそのままです（次回も再試行します）")
+                       + "自動有効化はそのままです（次回も再試行します）。"
+                       + "JITなしで起動することもできます")
         case "result":
             let ok = (event["ok"] as? NSNumber)?.boolValue == true
             if ok {
@@ -1078,6 +1135,10 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             // autoEnable is left as the user set it.
             lastFailure = message
         }
+        appendDiagnostic(
+            (ok ? "成功" : "失敗")
+            + (enablePurpose.isEmpty ? "" : "（\(enablePurpose)）")
+            + ": " + message)
         currentCommand = nil
         stageText = ""
         fraction = nil
@@ -1317,6 +1378,19 @@ struct AppNextJITSection: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !jit.diagnosticText.isEmpty {
+                    Text("診断ログ（JIT・直近）")
+                        .font(.footnote)
+                        .fontWeight(.bold)
+                    Text(jit.diagnosticText
+                        .components(separatedBy: "\n")
+                        .suffix(6).joined(separator: "\n"))
+                        .font(.system(.caption2, design: .monospaced))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
                 }
             }
             .padding(12)
