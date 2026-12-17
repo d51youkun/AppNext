@@ -472,6 +472,23 @@ def main():
                or 'ソースを取得できませんでした'.encode('utf-16-le') in swiftui)
           and ('再読み込み'.encode() in swiftui
                or '再読み込み'.encode('utf-16-le') in swiftui))
+    # 1.5.3: JIT failure must surface instead of hanging.
+    # Diagnostic log in settings, modal escape buttons, and
+    # reason-specific loop failure (NotConnected vs registers).
+    check('jit diagnostic log trace',
+          b'AppNextJITLog.txt' in swiftui
+          and ('診断ログ（JIT・直近）'.encode() in swiftui
+               or '診断ログ（JIT・直近）'.encode('utf-16-le') in swiftui))
+    check('jit modal escape trace',
+          ('JITを待たずに起動'.encode() in swiftui
+           or 'JITを待たずに起動'.encode('utf-16-le') in swiftui)
+          and ('60秒待ってもJITが成立'.encode() in swiftui
+               or '60秒待ってもJITが成立'.encode('utf-16-le') in swiftui))
+    check('jit loop reason trace',
+          ('デバッグ接続が切れました'.encode() in swiftui
+           or 'デバッグ接続が切れました'.encode('utf-16-le') in swiftui)
+          and ('応答しませんでした'.encode() in swiftui
+               or '応答しませんでした'.encode('utf-16-le') in swiftui))
     check('source loader no-cache trace',
           b'reloadIgnoringLocalCacheData' in swiftui
           or b'setCachePolicy' in swiftui
