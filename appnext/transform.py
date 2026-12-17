@@ -788,19 +788,16 @@ def step_hostsign(tree, hostsign_dir):
                         AppNextSignView(mode: .jit)
                     } label: {
                         Text("JIT有効化")
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     NavigationLink {
                         AppNextSignView(mode: .signing)
                     } label: {
                         Text("署名・インストール")
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } header: {
                     Text("AppNext")
                 } footer: {
                     Text("JIT有効化は内蔵StikJITでこのAppNextへJITを付けます（LocalDevVPNとペアリングファイルが必要です）。Apple IDログインはAppNextStoreで行い、証明書は本体へ自動で配置されます。IPAインストールとリフレッシュは「署名・インストール」から行えます。")
-                        .fixedSize(horizontal: false, vertical: true)
                 }"""
     replace_in_file(settings, [(anchor, insertion, 1)],
                     'settings hostsign link')
@@ -1444,32 +1441,27 @@ def step_extras(tree, hostsign_dir):
                         AppNextSignView(mode: .signing)
                     } label: {
                         Text("署名・インストール")
-                            .fixedSize(horizontal: false, vertical: true)
                     }"""
     links = anchor + """
                     NavigationLink {
                         AppNextIconExportView()
                     } label: {
                         Text("アイコンの書き出し")
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     NavigationLink {
                         AppNextNotificationView()
                     } label: {
                         Text("通知")
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     NavigationLink {
                         AppNextWidgetSettingsView()
                     } label: {
                         Text("ウィジェット")
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     NavigationLink {
                         AppNextPermissionsView()
                     } label: {
                         Text("権限")
-                            .fixedSize(horizontal: false, vertical: true)
                     }"""
     replace_in_file(settings, [(anchor, links, 1)], 'settings extras links')
 
@@ -1491,6 +1483,12 @@ def step_extras(tree, hostsign_dir):
             // ショートカット/深リンク起動を先に通すため、起動時
             // チェックは少し遅らせる（起動経路自体は不変）。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                // AppNextVPN answering server: start early in
+                // the background so WireGuard handshake works
+                // whenever it is turned on (retry loop inside,
+                // never blocks the UI).
+                AppNextJITCoordinator.shared
+                    .startAppNextVPNServerIfNeeded()
                 checkTeamId()
                 checkAndSaveBundleId()
                 checkGetTaskAllow()
@@ -1616,13 +1614,11 @@ def step_extras(tree, hostsign_dir):
                         AppNextVPNView()
                     } label: {
                         Text("AppNextVPN")
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } header: {
                     Text("AppNextVPN")
                 } footer: {
                     Text("WireGuard用AppNextVPN.confとAdGuard DNSプロファイル（AppNextDNS）の書き出し・手順。設定→JIT有効化からも開けます。")
-                        .fixedSize(horizontal: false, vertical: true)
                 }
 
 """ + version_anchor
