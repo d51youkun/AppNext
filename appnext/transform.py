@@ -1610,6 +1610,62 @@ def step_extras(tree, hostsign_dir):
         'shortcut speed, one-tap update, AppNext2/3 badge icons')
 
 
+def step_source_fix(tree):
+    """1.5.2: アップデートタブにソースが出ない問題の修正。
+
+    - refreshSource: 取得データがキャッシュと同一だと早期returnし、
+      sourceが未設定（nil）のままになる経路があった（既定ソースを
+      追加した直後など、キャッシュだけ残っている場合）。その場合
+      アップデート照合から丸ごと外れ、「アップデートはありません」
+      に見える。常にsourceへ代入するよう直す。
+    - refreshAllSourcesの同時実行を防ぐ（loadSourcesIfNeededが
+      裏で走らせた取得と、タブ表示時の取得が競合していた）。
+    - ソース取得はローカルキャッシュを使わず毎回取り直す
+      （古いJSONが張り付いて新版が出ない形を防ぐ）。
+    - versions[].buildVersion のキー名を実JSONに合わせる
+      （従来は buildNumber を読んでいたため常にnilだった）。
+    """
+    sources_view = os.path.join(tree, 'LiveContainerSwiftUI', 'Views',
+                                'LCAltStoreSourcesView.swift')
+    replace_in_file(sources_view, [
+        ("""            if let previousData, previousData == data {
+                sources[sourceIndex].isLoading = false
+                return
+            }
+            sources[sourceIndex].source = source
+            sources[sourceIndex].isLoading = false
+            storeCache(data, for: url)""",
+         """            // AppNext 1.5.2: always publish the decoded source.
+            // The old early-return on cache equality left
+            // `source` nil when only the cache file existed
+            // (e.g. right after seeding a default source), so
+            // the updates tab silently skipped the whole source.
+            sources[sourceIndex].source = source
+            sources[sourceIndex].error = nil
+            sources[sourceIndex].isLoading = false
+            if previousData != data {
+                storeCache(data, for: url)
+            }""", 1),
+        ("""    func refreshAllSources() async {
+        guard !sources.isEmpty else {
+            return
+        }""",
+         """    func refreshAllSources() async {
+        guard !sources.isEmpty, !isRefreshingAll else {
+            return
+        }""", 1),
+        ("""        let (data, response) = try await URLSession.shared.data(from: url)""",
+         """        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)""", 1),
+        ('        case buildVersion = "buildNumber"',
+         '        case buildVersion', 1),
+    ], 'source fetch fix')
+    log('  source fix: cache-equal source publish, refresh guard, '
+        'no local cache, buildVersion key')
+
+
 def step_widget(tree, hostsign_dir):
     """1.5.0: 自前ウィジェットappexを既存LiveWidget枠
     （com.kdt.livecontainer.LiveWidget）でビルドする。新規appex
@@ -1754,6 +1810,7 @@ def main():
              fail, log)
     step_notification(args.tree, args.hostsign)
     step_extras(args.tree, args.hostsign)
+    step_source_fix(args.tree)
     step_widget(args.tree, args.hostsign)
     step_siriguard(args.tree, args.hostsign)
     step_display_names(args.tree)
