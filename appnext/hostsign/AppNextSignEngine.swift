@@ -1243,6 +1243,9 @@ final class AppNextSignEngine: ObservableObject {
             if case .success(true) = ready { return }
         }
         let pairing = try pairingFileContents()
+        // AppNextVPN (WireGuard loopback) answering server, so
+        // install/refresh also works without LocalDevVPN.
+        AppNextJITCoordinator.shared.startAppNextVPNServerIfNeeded()
         Minimuxer.shared.set(MinimuxerParams(backend: .idevice))
         await Minimuxer.shared.core.bindConnectionConfig(ConnectionConfigBinding(
             setTunnelIfaceIp: { _ in },
@@ -1264,9 +1267,9 @@ final class AppNextSignEngine: ObservableObject {
         let ready = await Minimuxer.shared.core.isReady(withNetworkCheck: false)
         switch ready {
         case .success(true):
-            log("端末接続OK（LocalDevVPN）")
+            log("端末接続OK（AppNextVPN／LocalDevVPN）")
         case .success(false), .failure:
-            throw AppNextSignError.message("端末に接続できません。LocalDevVPNをオンにして、Wi-Fiに接続してください")
+            throw AppNextSignError.message("端末に接続できません。WireGuardでAppNextVPNをオンにするかLocalDevVPNをオンにして、Wi-Fiに接続してください")
         }
     }
 
@@ -1651,8 +1654,8 @@ final class AppNextSignEngine: ObservableObject {
         setProgress(0.65, "インストール用に梱包中")
         let signedIPA = try FileManager.default.zipAppBundle(at: info.appURL)
         try await ensureMinimuxer()
-        setProgress(0.8, "端末へ送信中（LocalDevVPN）")
-        log("端末へ送信中…（LocalDevVPN）")
+        setProgress(0.8, "端末へ送信中（AppNextVPN／LocalDevVPN）")
+        log("端末へ送信中…（AppNextVPN／LocalDevVPN）")
         let bytes = try Data(contentsOf: signedIPA, options: .mappedIfSafe)
         try await Minimuxer.shared.core.sendIpaAfc(bundleId: installedBundleID, ipaBytes: bytes)
         setProgress(0.92, "インストール中")
