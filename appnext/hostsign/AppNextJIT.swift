@@ -137,10 +137,14 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         return scheme == "appnext2" || scheme == "livecontainer2"
     }
 
-    /// After the first successful enable, every guest launches
-    /// with JIT automatically (no per-app 「JITで起動」 toggle and
-    /// no script menu). Read from LCAppModel.runApp, hence
-    /// nonisolated + app-group defaults only.
+    /// After the first successful enable, guests launch with JIT
+    /// automatically (no script menu), except guests whose
+    /// 「JITで起動」 toggle was explicitly turned OFF by hand
+    /// (AppNextJITExplicitOff in LCAppInfo.plist, checked in
+    /// LCAppModel.runApp): explicit OFF is never flipped back
+    /// ON by this flag or by CS_DEBUGGED detection. Read from
+    /// LCAppModel.runApp, hence nonisolated + app-group
+    /// defaults only.
     nonisolated static var autoGuestJITEnabled: Bool {
         LCUtils.appGroupUserDefault.bool(
             forKey: "AppNextJITAutoGuestLaunch")
@@ -1404,6 +1408,8 @@ struct AppNextJITSection: View {
                  + "すれば、次回からゲストは自動でJIT起動し、"
                  + "スクリプトも自動で配置・適用されます"
                  + "（アプリごとの設定やスクリプト選択は不要です）。"
+                 + "アプリ設定で「JITで起動」をオフにしたアプリは、"
+                 + "自動でオンに戻らず通常起動します。"
                  + "ゲスト側がbrk"
                  + "プロトコルに対応していないアプリには後付け"
                  + "できません。TXM強制実行は通常オフのままで"
