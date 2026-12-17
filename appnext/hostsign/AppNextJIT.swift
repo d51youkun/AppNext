@@ -718,7 +718,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     // App Store WireGuard app imports AppNextVPN.conf).
     //
     // Address design matches the existing detection: tunnel
-    // interface 10.7.0.10/24 (utun IPv4 + 10.7. range), device
+    // interface 10.7.0.10/32 (utun IPv4 + 10.7. range), device
     // address 10.7.0.1, AllowedIPs 10.7.0.0/24 only, so normal
     // traffic never enters the tunnel. DNS is set to AdGuard
     // DNS (94.140.14.14 / 94.140.15.15): queries go directly
@@ -742,12 +742,12 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     static let appNextVPNConfigText = """
     [Interface]
     PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
-    Address = 10.7.0.10/24
+    Address = 10.7.0.10/32
     DNS = 94.140.14.14, 94.140.15.15
 
     [Peer]
     PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
-    AllowedIPs = 10.7.0.0/24
+    AllowedIPs = 10.7.0.1/32
     Endpoint = 127.0.0.1:51820
     PersistentKeepalive = 25
     """
@@ -1426,6 +1426,9 @@ struct AppNextVPNBoxView: View {
                  + "（＋→ファイルまたはアーカイブから作成） "
                  + "③WireGuardでAppNextVPNをオンにする "
                  + "④AppNextに戻ってJIT有効化。"
+                 + "（既にAppNextVPNを入れた人は、"
+                 + "設定が変わったので書き出し直して"
+                 + "WireGuardで入れ替えてください）"
                  + "WireGuardアプリ自体は同梱していません。"
                  + "LocalDevVPNが入っている場合はそちらでも"
                  + "使えます。AppNextを開いている間だけ"
