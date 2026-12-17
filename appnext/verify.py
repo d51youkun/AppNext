@@ -521,7 +521,22 @@ def main():
     check('jit ui trace',
           'JITを有効化'.encode() in swiftui
           and b'10.7.1.1' in swiftui
-          and 'LocalDevVPN到達確認'.encode() in swiftui)
+          and ('VPN到達確認'.encode() in swiftui
+               or 'VPN到達確認'.encode('utf-16-le') in swiftui))
+    # 1.5.4: AppNextVPN (WireGuard loopback replacing
+    # LocalDevVPN). Config export + EMProxy answering server
+    # traces; the conf itself is generated on device.
+    check('appnextvpn trace',
+          b'AppNextVPN.conf' in swiftui
+          and b'10.7.0.10/24' in swiftui
+          and b'10.7.0.0/24' in swiftui
+          and b'127.0.0.1' in swiftui
+          and ('AppNextVPN.confを書き出す'.encode() in swiftui
+               or 'AppNextVPN.confを書き出す'.encode('utf-16-le')
+               in swiftui)
+          and ('AppNextVPNサーバー待受中'.encode() in swiftui
+               or 'AppNextVPNサーバー待受中'.encode('utf-16-le')
+               in swiftui))
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
