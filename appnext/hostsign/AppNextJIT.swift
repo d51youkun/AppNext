@@ -665,14 +665,18 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         lines.append(entry)
         if lines.count > 40 { lines.removeFirst(lines.count - 40) }
         diagnosticText = lines.joined(separator: "\n")
-        if let shared = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier:
-                LCSharedUtils.appGroupID()) {
+        // File write off the main thread: this is called from
+        // guest-launch decisions and must never stall the UI.
+        let snapshot = diagnosticText
+        Task.detached(priority: .utility) {
+            guard let shared = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier:
+                    LCSharedUtils.appGroupID()) else { return }
             let dir = shared.appendingPathComponent(
                 "LiveContainer", isDirectory: true)
             try? FileManager.default.createDirectory(
                 at: dir, withIntermediateDirectories: true)
-            try? diagnosticText.write(
+            try? snapshot.write(
                 to: dir.appendingPathComponent("AppNextJITLog.txt"),
                 atomically: true, encoding: .utf8)
         }
@@ -844,33 +848,66 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// take a few seconds when WireGuard is still off, so this
     /// runs in the background and never blocks JIT launch.
     func startAppNextVPNServerIfNeeded(manual: Bool = false) {
+        // 1.5.5 freeze/VPN fix: this used to run in a Task
+        // inheriting the main actor, so EMProxy's blocking
+        // handshake probe could stall the UI, and a single
+        // failure (e.g. WireGuard still off) marked the
+        // server attempted forever, so turning WireGuard on
+        // afterwards never got an answer. Now: detached
+        // background start, retrying every 5 seconds until
+        // it is listening (manual button restarts the loop).
         if manual { vpnServerAttempted = false }
         guard !vpnServerAttempted, !vpnServerRunning else { return }
         vpnServerAttempted = true
         vpnServerText = "AppNextVPNサーバーを開始しています…"
-        Task {
-            Minimuxer.shared.emproxy.setHandshakeClient(
-                host: "10.7.0.1", port: 62078, enabled: true)
-            do {
-                try await Minimuxer.shared.emproxy.start(
-                    host: "127.0.0.1", port: 51820)
-                self.vpnServerRunning = true
-                self.vpnServerText =
-                    "✅ AppNextVPNサーバー待受中（127.0.0.1:51820）"
-                self.appendDiagnostic(
-                    "AppNextVPNサーバー待受中（127.0.0.1:51820）")
-                self.refreshPreflight()
-            } catch {
-                // Another app (AppNextStore's EMProxy toggle,
-                // SideStore, ...) may already be answering the
-                // same tunnel; that still works for JIT.
+        Task.detached(priority: .utility) { [weak self] in
+            var lastError = ""
+            for attempt in 1...60 {
+                do {
+                    Minimuxer.shared.emproxy.setHandshakeClient(
+                        host: "10.7.0.1", port: 62078, enabled: true)
+                    try await Minimuxer.shared.emproxy.start(
+                        host: "127.0.0.1", port: 51820)
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.vpnServerRunning = true
+                        self.vpnServerText =
+                            "✅ AppNextVPNサーバー待受中（127.0.0.1:51820）"
+                        self.appendDiagnostic(
+                            "AppNextVPNサーバー待受中（127.0.0.1:51820、"
+                            + "試行\(attempt)回目）")
+                        self.refreshPreflight()
+                    }
+                    return
+                } catch {
+                    lastError = error.localizedDescription
+                    if attempt == 1 || attempt % 6 == 0 {
+                        await MainActor.run {
+                            guard let self else { return }
+                            self.vpnServerText =
+                                "AppNextVPNサーバー開始待ち"
+                                + "（WireGuardでAppNextVPNをオンに"
+                                + "してください。自動で再試行中）: "
+                                + lastError
+                            self.appendDiagnostic(
+                                "AppNextVPNサーバー開始失敗"
+                                + "（試行\(attempt)回目、再試行中）: "
+                                + lastError)
+                        }
+                    }
+                    try? await Task.sleep(
+                        nanoseconds: 5_000_000_000)
+                }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.vpnServerAttempted = false
                 self.vpnServerText =
                     "⚠️ AppNextVPNサーバーを開始できませんでした"
-                    + "（他のアプリが応答中の場合はそのまま使えます）: "
-                    + error.localizedDescription
+                    + "（他のアプリが応答中の場合はそのまま"
+                    + "使えます）: " + lastError
                 self.appendDiagnostic(
-                    "AppNextVPNサーバー開始失敗: "
-                    + error.localizedDescription)
+                    "AppNextVPNサーバー開始を断念: " + lastError)
             }
         }
     }
