@@ -104,7 +104,7 @@ private final class ProgressSink: @unchecked Sendable {
         // instead of waiting for 500 register failures.
         if message.contains("NotConnected") {
             notConnected += 1
-            if notConnected >= 10, !loopReported {
+            if notConnected >= 3, !loopReported {
                 loopReported = true
                 send(["type": "loopDetected",
                       "failures": registerFailures,
@@ -120,10 +120,11 @@ private final class ProgressSink: @unchecked Sendable {
         suppressed[key] = count
         if key == "registers" {
             registerFailures += 1
-            if registerFailures >= 500, !loopReported {
+            if registerFailures >= 50, !loopReported {
                 loopReported = true
                 send(["type": "loopDetected",
-                      "failures": registerFailures])
+                      "failures": registerFailures,
+                      "reason": "registers"])
                 return
             }
         }
