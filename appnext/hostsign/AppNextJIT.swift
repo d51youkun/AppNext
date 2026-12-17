@@ -716,7 +716,19 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     // Address design matches the existing detection: tunnel
     // interface 10.7.0.10/24 (utun IPv4 + 10.7. range), device
     // address 10.7.0.1, AllowedIPs 10.7.0.0/24 only, so normal
-    // traffic and DNS never enter the tunnel. The keys are
+    // traffic never enters the tunnel. DNS is set to AdGuard
+    // DNS (94.140.14.14 / 94.140.15.15): queries go directly
+    // to AdGuard (outside the tunnel), so ad-blocking DNS
+    // keeps working while AppNextVPN is on, even though iOS
+    // allows only one VPN at a time and AdGuard's own local
+    // VPN therefore cannot run alongside WireGuard. A
+    // Personal VPN (IKEv2) version is not possible here:
+    // NEVPNManager needs the allow-vpn entitlement, which
+    // free/imported signing cannot carry, and iOS would need
+    // an IKEv2 server answering on this device. Encrypted
+    // DNS (DoH) profiles are separate from the VPN slot and
+    // coexist with WireGuard, so we also export an AdGuard
+    // DoH profile (AppNextDNS.mobileconfig). The keys are
     // em_proxy's fixed, published pair (the same tunnel as
     // SideStore.conf): the socket listens only on 127.0.0.1
     // and the tunnel can only reach this same device, so the
@@ -727,6 +739,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     [Interface]
     PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
     Address = 10.7.0.10/24
+    DNS = 94.140.14.14, 94.140.15.15
 
     [Peer]
     PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
@@ -747,6 +760,79 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             return url
         } catch {
             vpnServerText = "⚠️ AppNextVPN.confを書き出せませんでした: "
+                + error.localizedDescription
+            return nil
+        }
+    }
+
+    /// AdGuard DNS-over-HTTPS profile. Encrypted DNS is not
+    /// a VPN on iOS: it coexists with the WireGuard tunnel,
+    /// so ad blocking keeps working with AppNextVPN on (and
+    /// with it off). This is AdGuard's public filtering DNS;
+    /// custom filters from the AdGuard app do not apply.
+    static let appNextDNSProfileText = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+        <key>PayloadContent</key>
+        <array>
+            <dict>
+                <key>DNSSettings</key>
+                <dict>
+                    <key>DNSProtocol</key>
+                    <string>HTTPS</string>
+                    <key>ServerAddresses</key>
+                    <array>
+                        <string>94.140.14.14</string>
+                        <string>94.140.15.15</string>
+                    </array>
+                    <key>ServerURL</key>
+                    <string>https://dns.adguard-dns.com/dns-query</string>
+                </dict>
+                <key>PayloadDescription</key>
+                <string>AdGuard DNS（広告ブロック）への暗号化DNSです。VPNではないのでAppNextVPNと併用できます。</string>
+                <key>PayloadDisplayName</key>
+                <string>AppNextDNS（AdGuard DNS）</string>
+                <key>PayloadIdentifier</key>
+                <string>com.d51youkun.appnext.dns</string>
+                <key>PayloadType</key>
+                <string>com.apple.dnsSettings.managed</string>
+                <key>PayloadUUID</key>
+                <string>8F3A2C10-4B6D-4E21-9A77-1C5D0E2B9401</string>
+                <key>PayloadVersion</key>
+                <integer>1</integer>
+            </dict>
+        </array>
+        <key>PayloadDescription</key>
+        <string>AdGuard DNS（広告ブロック）への暗号化DNSです。VPNではないのでAppNextVPNと併用できます。</string>
+        <key>PayloadDisplayName</key>
+        <string>AppNextDNS（AdGuard DNS）</string>
+        <key>PayloadIdentifier</key>
+        <string>com.d51youkun.appnext.dns.profile</string>
+        <key>PayloadType</key>
+        <string>Configuration</string>
+        <key>PayloadUUID</key>
+        <string>8F3A2C10-4B6D-4E21-9A77-1C5D0E2B9402</string>
+        <key>PayloadVersion</key>
+        <integer>1</integer>
+    </dict>
+    </plist>
+    """
+
+    /// Write AppNextDNS.mobileconfig into Documents for the
+    /// share sheet (Files app, then install from Settings).
+    func writeAppNextDNSProfile() -> URL? {
+        let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        let url = documents.appendingPathComponent(
+            "AppNextDNS.mobileconfig")
+        do {
+            try (Self.appNextDNSProfileText + "\n").write(
+                to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            vpnServerText = "⚠️ AppNextDNS.mobileconfigを書き出せませんでした: "
                 + error.localizedDescription
             return nil
         }
@@ -1294,7 +1380,7 @@ struct AppNextJITSection: View {
 
     private var appNextVPNBox: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("AppNextVPN（WireGuard）")
+            Text("AppNextVPN＋AppNextDNS（AdGuard併用）")
                 .font(.headline)
             Text("LocalDevVPNがApp Storeから消えた代替です。"
                  + "①下のボタンでAppNextVPN.confを書き出す "
@@ -1306,7 +1392,22 @@ struct AppNextJITSection: View {
                  + "LocalDevVPNが入っている場合はそちらでも"
                  + "使えます。AppNextを開いている間だけ"
                  + "AppNextがVPNの応答をします。"
-                 + "通常の通信とDNSはVPNを通りません。")
+                 + "通常の通信はVPNを通りません。"
+                 + "iOSはVPNを1つしか同時に使えないため、"
+                 + "AdGuardのローカルVPNとは併用できません。"
+                 + "代わりにDNS方式にしました："
+                 + "AppNextVPN.confにはAdGuard DNSを設定済みで、"
+                 + "VPNオン中も広告ブロックDNSが効きます。"
+                 + "さらに下のAppNextDNSプロファイル"
+                 + "（暗号化DNS）を入れると、VPNオン／オフ"
+                 + "どちらでもAdGuard DNSが効きます"
+                 + "（設定→一般→VPNとデバイス管理で"
+                 + "インストールし、DNSで選択。"
+                 + "AdGuardアプリのローカルVPNはオフに"
+                 + "してください。Safariのコンテンツブロッカーは"
+                 + "そのまま使えます。AdGuardアプリの"
+                 + "カスタムフィルターはDNS方式には"
+                 + "適用されません）。")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1324,6 +1425,13 @@ struct AppNextJITSection: View {
                 }
                 Button("VPNサーバーを開始") {
                     jit.startAppNextVPNServerIfNeeded(manual: true)
+                }
+            }
+            .font(.footnote)
+            Button("AppNextDNSプロファイルを書き出す") {
+                if let url = jit.writeAppNextDNSProfile() {
+                    vpnConfURL = url
+                    sharingVPNConf = true
                 }
             }
             .font(.footnote)
