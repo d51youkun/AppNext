@@ -1641,6 +1641,16 @@ def step_extras(tree, hostsign_dir):
          'void installSideStoreHooks(void) {\n'
          '    SSInstallAppNextVPNWizardHook();', 1),
     ], 'store wizard AppNextVPN hook install')
+    # Device-endpoint error (VPN tunnel up but peer IP
+    # unreachable) in Japanese with the remedy.
+    replace_in_file(hooks_path, [
+        ('    if ([lower containsString:@"-1001"] ||',
+         '    if ([lower containsString:@"deviceendpoint"] ||\n'
+         '        [lower containsString:@"tunnel peer ip"]) {\n'
+         '        return @"VPNトンネルは上がっていますが、端末へ届いていません。WireGuardでAppNextVPNがオンか、AppNextを開いたままか確認して、少し待ってからもう一度試してください（AppNextがVPNの応答をします）。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"-1001"] ||', 1),
+    ], 'device endpoint error Japanese')
     log('  extras: icon export/notification/widget/permissions, '
         'shortcut speed, one-tap update, AppNext2/3 badge icons, '
         'AppNextVPN settings-bottom + store wizard entry')
