@@ -33,11 +33,11 @@ struct AppNextUpdatesView: View {
         let bundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         if bundleID.hasPrefix("com.kdt.appnext2")
             || bundleID.hasPrefix("com.kdt.livecontainer2") {
-            return "AppNext2"
+            return "AppNext（2）"
         }
         if bundleID.hasPrefix("com.kdt.appnext3")
             || bundleID.hasPrefix("com.kdt.livecontainer3") {
-            return "AppNext3"
+            return "AppNext（3）"
         }
         return "AppNext"
     }
