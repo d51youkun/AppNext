@@ -698,13 +698,14 @@ def main():
     # "AppNext" everywhere (status bar / home screen); the
     # archive code rewrites Info.plist + InfoPlist.strings,
     # and settings distinguish slots as AppNext（2）/（3）.
+    # (AppNext（2）/（3） literals are Swift small strings and
+    # may leave no __cstring trace; the ObjC archive code's
+    # InfoPlist.strings/CFBundleDisplayName literals are the
+    # reliable trace.)
     check('container display name AppNext trace',
-          b'InfoPlist.strings' in lcsui
-          and b'CFBundleDisplayName' in lcsui
-          and ('AppNext（2）'.encode() in lcsui
-               or 'AppNext（2）'.encode('utf-16-le') in lcsui)
-          and ('AppNext（3）'.encode() in lcsui
-               or 'AppNext（3）'.encode('utf-16-le') in lcsui))
+          (b'InfoPlist.strings' in lcsui or b'InfoPlist.strings' in swiftui)
+          and (b'CFBundleDisplayName' in lcsui
+               or b'CFBundleDisplayName' in swiftui))
     # Host-side signing engine traces (AppNextSign).
     for needle in (b'AppNextSignEngine', b'ani.sidestore.io',
                    b'AppNextSigningCertificate.p12',
