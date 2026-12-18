@@ -280,9 +280,9 @@ private let knownLiveContainers = [
 // probing only livecontainer2/3 never recognized them.
 private let knownLiveContainers = [
     LaunchPriorityLC(scheme: "livecontainer", displayName: "AppNext"),
-    LaunchPriorityLC(scheme: "appnext2", displayName: "AppNext2",
+    LaunchPriorityLC(scheme: "appnext2", displayName: "AppNext（2）",
                      aliases: ["livecontainer2"]),
-    LaunchPriorityLC(scheme: "appnext3", displayName: "AppNext3",
+    LaunchPriorityLC(scheme: "appnext3", displayName: "AppNext（3）",
                      aliases: ["livecontainer3"])
 ]
 
@@ -361,6 +361,11 @@ private func appNextCanOpen(scheme: String) -> Bool {
             orderedSchemes.append(item.scheme)
         }""", 1),
     ], 'multi-container recognition')
+    replace_in_file(multi, [
+        ('                Text(lcName)',
+         '                Text(lcName == "AppNext2" ? "AppNext（2）" : '
+         'lcName == "AppNext3" ? "AppNext（3）" : lcName)', 1),
+    ], 'multi-container install button label')
     log('  multi-container: appnext2/3 recognized '
         '(livecontainer2/3 kept as legacy aliases)')
 
@@ -709,7 +714,7 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                                 .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
 
                         }
-                        .accessibilityLabel("AppNext2内蔵StikDebug")
+                        .accessibilityLabel("内蔵StikDebug")
                     } else {""", 1),
         ("""        if appFound == nil && bundleId == "builtinSideStore" {
             appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
@@ -1601,9 +1606,32 @@ def step_extras(tree, hostsign_dir):
                 @"CFBundleIconFiles": @[@"AppNextBadgeIcon"]}};
         }
     }
-""" + badge_anchor
+""" + badge_anchor + """    // AppNext2/3でも表示名は全部「AppNext」（2026-12-18指示）。
+    // ステータスバー・ホーム画面・Appスイッチャー・設定・通知に
+    // 出る名前を統一し、区別はアイコン右下の2/3バッジだけにする。
+    // バンドルID・URLスキーム・実行ファイル名（内部識別）は不変。
+    infoDict[@"CFBundleDisplayName"] = @"AppNext";
+    infoDict[@"CFBundleName"] = @"AppNext";
+    {
+        NSURL *appDir2 = [tmpPayloadPath URLByAppendingPathComponent:@"App.app"];
+        NSArray<NSString *> *entries =
+            [NSFileManager.defaultManager contentsOfDirectoryAtPath:appDir2.path
+                                                              error:nil];
+        for (NSString *entry in entries) {
+            if (![entry hasSuffix:@".lproj"]) continue;
+            NSURL *stringsURL = [[appDir2 URLByAppendingPathComponent:entry]
+                URLByAppendingPathComponent:@"InfoPlist.strings"];
+            NSMutableDictionary *strings =
+                [NSMutableDictionary dictionaryWithContentsOfURL:stringsURL];
+            if (!strings) continue;
+            strings[@"CFBundleDisplayName"] = @"AppNext";
+            strings[@"CFBundleName"] = @"AppNext";
+            [strings writeToURL:stringsURL atomically:YES];
+        }
+    }
+"""
     replace_in_file(lcutils, [(badge_anchor, badge_code, 1)],
-                    'container badge icon')
+                    'container badge icon + display name AppNext')
     # 1.5.5: AppNextVPN entry at the very bottom of Settings
     # (below About, above the version label) plus the store
     # start-wizard button hook.
