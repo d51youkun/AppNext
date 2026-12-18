@@ -615,8 +615,8 @@ def main():
           str(ja_stik.count('" = "')))
     check('builtin stikdebug trace',
           b'StikDebugApp.framework' in swiftui
-          and ('AppNext2内蔵StikDebug'.encode() in swiftui
-               or 'AppNext2内蔵StikDebug'.encode('utf-16-le') in swiftui)
+          and ('内蔵StikDebug'.encode() in swiftui
+               or '内蔵StikDebug'.encode('utf-16-le') in swiftui)
           and b'builtinStikDebug' in shared_bin
           and b'StikDebugApp.framework' in shared_bin)
     # AppNext2 built-in JIT + auto guest launch + auto script
@@ -625,8 +625,8 @@ def main():
     check('appnext2 builtin jit auto trace',
           b'AppNextJITAutoGuestLaunch' in swiftui
           and b'AppNextJITScriptAutoPlaced' in swiftui
-          and ('AppNext2内蔵JIT'.encode() in swiftui
-               or 'AppNext2内蔵JIT'.encode('utf-16-le') in swiftui)
+          and ('JIT有効化（内蔵JIT）'.encode() in swiftui
+               or 'JIT有効化（内蔵JIT）'.encode('utf-16-le') in swiftui)
           and ('ゲストも自動でJIT起動'.encode() in swiftui
                or 'ゲストも自動でJIT起動'.encode('utf-16-le')
                in swiftui))
@@ -694,6 +694,17 @@ def main():
     check('AppNext2/3 container names',
           (b'AppNext2' in lcsui or b'appnext2' in lcsui)
           and (b'AppNext3' in lcsui or b'appnext3' in lcsui))
+    # 1.5.6: generated AppNext2/3 display name is plain
+    # "AppNext" everywhere (status bar / home screen); the
+    # archive code rewrites Info.plist + InfoPlist.strings,
+    # and settings distinguish slots as AppNext（2）/（3）.
+    check('container display name AppNext trace',
+          b'InfoPlist.strings' in lcsui
+          and b'CFBundleDisplayName' in lcsui
+          and ('AppNext（2）'.encode() in lcsui
+               or 'AppNext（2）'.encode('utf-16-le') in lcsui)
+          and ('AppNext（3）'.encode() in lcsui
+               or 'AppNext（3）'.encode('utf-16-le') in lcsui))
     # Host-side signing engine traces (AppNextSign).
     for needle in (b'AppNextSignEngine', b'ani.sidestore.io',
                    b'AppNextSigningCertificate.p12',
