@@ -70,10 +70,10 @@ enum AppNextIconSource {
                             relativeBundlePath: nil))
         // AppNext2/3は右下に2/3バッジ入りのアイコン。
         if let base = hostIcon() {
-            result.append(Entry(id: "host2", name: "AppNext2",
+            result.append(Entry(id: "host2", name: "AppNext（2）",
                                 icon: badged(base, text: "2"),
                                 relativeBundlePath: nil))
-            result.append(Entry(id: "host3", name: "AppNext3",
+            result.append(Entry(id: "host3", name: "AppNext（3）",
                                 icon: badged(base, text: "3"),
                                 relativeBundlePath: nil))
         }
@@ -301,7 +301,7 @@ struct AppNextNotificationView: View {
                 Toggle("ゲストの通知を転送", isOn: $forward)
                     .onChange(of: forward) { AppNextNotificationForward.setEnabled($0) }
             } footer: {
-                Text("インストール済みアプリ全部のローカル通知を、アプリ名・タイトル・本文を保持してAppNextの通知として転送します。タップするとそのアプリを開きます。署名して入れたアプリ（AppNext／AppNext2／AppNext3）の通知はそのまま届きます。プッシュ通知は実インストールID宛のみのため、ゲストアプリには届きません（iOSの仕様）。")
+                Text("インストール済みアプリ全部のローカル通知を、アプリ名・タイトル・本文を保持してAppNextの通知として転送します。タップするとそのアプリを開きます。署名して入れたアプリ（AppNext全部）の通知はそのまま届きます。プッシュ通知は実インストールID宛のみのため、ゲストアプリには届きません（iOSの仕様）。")
             }
         }
         .navigationTitle("通知")
