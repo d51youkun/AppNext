@@ -1519,7 +1519,7 @@ struct AppNextJITSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(AppNextJITCoordinator.isAppNext2Container
-                     ? "JIT有効化（AppNext2内蔵JIT）"
+                     ? "JIT有効化（内蔵JIT）"
                      : "JIT有効化（内蔵StikJIT）")
                 .font(.title3)
                 .fontWeight(.bold)
@@ -1536,8 +1536,8 @@ struct AppNextJITSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Picker("署名して入れたアプリ", selection: $jit.selectedTarget) {
                     Text("このAppNext").tag("host")
-                    Text("AppNext2").tag("appnext2")
-                    Text("AppNext3").tag("appnext3")
+                    Text("AppNext（2）").tag("appnext2")
+                    Text("AppNext（3）").tag("appnext3")
                     Text("Macで有効化").tag("mac")
                 }
                 .pickerStyle(.segmented)
@@ -1613,9 +1613,9 @@ struct AppNextJITSection: View {
                 Button {
                     switch jit.selectedTarget {
                     case "appnext2":
-                        jit.openContainer("appnext2", label: "AppNext2")
+                        jit.openContainer("appnext2", label: "AppNext（2）")
                     case "appnext3":
-                        jit.openContainer("appnext3", label: "AppNext3")
+                        jit.openContainer("appnext3", label: "AppNext（3）")
                     case "mac":
                         jit.resultText = "MacのAppNext Loaderで"
                             + "「JITを有効化」を実行してください。"
