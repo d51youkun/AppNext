@@ -627,9 +627,18 @@ def main():
           and b'AppNextJITScriptAutoPlaced' in swiftui
           and ('JIT有効化（内蔵JIT）'.encode() in swiftui
                or 'JIT有効化（内蔵JIT）'.encode('utf-16-le') in swiftui)
-          and ('ゲストも自動でJIT起動'.encode() in swiftui
-               or 'ゲストも自動でJIT起動'.encode('utf-16-le')
+          and ('JITで起動をONにしたアプリだけ'.encode() in swiftui
+               or 'JITで起動をONにしたアプリだけ'.encode('utf-16-le')
                in swiftui))
+    # 1.5.7: a freshly installed guest with the JIT option
+    # untouched must launch normally (no JIT menu). The long
+    # diagnostic reason literal is the binary trace that the
+    # global auto flag no longer forces unset guests into JIT.
+    check('jit unset guest normal launch trace',
+          '通常（JITオプション未設定のためメニューなし）'.encode()
+          in swiftui
+          or '通常（JITオプション未設定のためメニューなし）'
+          .encode('utf-16-le') in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
