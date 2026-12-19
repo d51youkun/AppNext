@@ -668,6 +668,19 @@ def main():
           and ('ゲスト終了確認（推定）'.encode() in swiftui
                or 'ゲスト終了確認（推定）'
                .encode('utf-16-le') in swiftui))
+    # 1.5.9: synchronous launch record (the 1.5.8 async record
+    # never landed: 「ログなし」), forced multitask, port
+    # conflict guard, and minimal-footprint hook guards in
+    # TweakLoader.
+    check('existing injection minimal footprint trace',
+          ('既存注入のためマルチタスク強制'.encode() in swiftui
+           or '既存注入のためマルチタスク強制'
+           .encode('utf-16-le') in swiftui)
+          and ('ゲスト起動中止'.encode() in swiftui
+               or 'ゲスト起動中止'.encode('utf-16-le')
+               in swiftui)
+          and b'AppNextExistingInjection' in tweakloader_bin
+          and b'AppNextGuestMemoryWarningAt' in swiftui)
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
