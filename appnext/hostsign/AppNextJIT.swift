@@ -145,14 +145,13 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         return scheme == "appnext2" || scheme == "livecontainer2"
     }
 
-    /// After the first successful enable, guests launch with JIT
-    /// automatically (no script menu), except guests whose
-    /// 「JITで起動」 toggle was explicitly turned OFF by hand
-    /// (AppNextJITExplicitOff in LCAppInfo.plist, checked in
-    /// LCAppModel.runApp): explicit OFF is never flipped back
-    /// ON by this flag or by CS_DEBUGGED detection. Read from
-    /// LCAppModel.runApp, hence nonisolated + app-group
-    /// defaults only.
+    /// Legacy global flag, kept for compatibility only. It no
+    /// longer decides guest launches: since 1.5.7 only guests
+    /// whose per-app 「JITで起動」 is ON (isJITNeeded) launch
+    /// with JIT, and a freshly installed guest with the option
+    /// untouched launches normally with no JIT menu
+    /// (2026-12-19). Explicit OFF (AppNextJITExplicitOff)
+    /// still wins over everything in LCAppModel.runApp.
     nonisolated static var autoGuestJITEnabled: Bool {
         LCUtils.appGroupUserDefault.bool(
             forKey: "AppNextJITAutoGuestLaunch")
@@ -1529,7 +1528,7 @@ struct AppNextJITSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("対象は署名して入れたアプリ（get-task-allow付き）だけです。"
                      + "1度有効化したら次回から自動で有効化し、"
-                     + "ゲストも自動でJIT起動します。"
+                     + "「JITで起動」をONにしたアプリだけ自動でJIT起動し、OFFのアプリや入れたばかりのアプリは通常起動します。"
                      + "スクリプト（universal.js）も自動で配置します。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
@@ -1644,7 +1643,7 @@ struct AppNextJITSection: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Toggle(isOn: $jit.autoEnable) {
-                    Text("1度有効化したら次から自動（ゲストも自動でJIT起動）")
+                    Text("1度有効化したら次から自動（JITで起動をONにしたアプリだけ）")
                         .font(.footnote)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1734,9 +1733,9 @@ struct AppNextJITSection: View {
                  + "使います。StikDebugを開かずにJITを付けます。"
                          + "TXM搭載機では、ゲストアプリの起動と同時に"
                  + "スクリプトが動く必要があります。1度有効化"
-                 + "すれば、次回からゲストは自動でJIT起動し、"
+                 + "すれば、次回から「JITで起動」をONにしたアプリは自動でJIT起動し、"
                  + "スクリプトも自動で配置・適用されます"
-                 + "（アプリごとの設定やスクリプト選択は不要です）。"
+                 + "（入れたばかりでONにしていないアプリは通常起動します）。"
                  + "アプリ設定で「JITで起動」をオフにしたアプリは、"
                  + "自動でオンに戻らず通常起動します。"
                  + "ゲスト側がbrk"
