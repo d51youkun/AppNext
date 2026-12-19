@@ -248,12 +248,8 @@ jobs:
       - name: Verify IPA
         run: python3 appnext/verify.py --ipa AppNext.ipa --version "$VERSION"
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: AppNext-${{ env.VERSION }}.ipa
-          path: AppNext.ipa
-
+      # No Actions artifact: the IPA is large and the Release
+      # asset below is the distribution copy (2026-12-17 rule).
       - name: Publish Release and update source
         if: env.PUBLISH == 'true'
         env:
@@ -270,6 +266,7 @@ jobs:
           - 証明書の抽出・配置：AppNextStore でログインすると証明書が抽出され、JITレス配置先と本体側「署名・インストール」の署名・リフレッシュに自動で使われます。AppNext 側では証明書を失効しません
           - 本体側「署名・インストール」：リフレッシュ／新規インストール／証明書インポート／ペアリングファイル配置・取り出し／進捗バーが使えます
           - 設定「JIT有効化」：対象は署名して入れたアプリだけです
+          - 既存注入（frida-gadget／h5frida／H5GG）入りのゲストは自動JITの対象外にし、過去の自動設定は明示ONでなければ解除します。マルチタスク起動を優先し、起動・終了の診断を「JIT有効化」の診断ログに残します（何もONにしなくても約30秒で落ちる件の対策）
           - StikDebug 同梱（日本語表示）
           - バンドルID・アプリグループID・既存URLスキームは不変
           - 起動経路は安定版のままです
