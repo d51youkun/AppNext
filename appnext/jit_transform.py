@@ -559,6 +559,24 @@ def patch_auto_guest_jit(text, fail):
     # multitask launch so they do not inherit this host's
     # debugger attachment. The launch is recorded through
     # AppNextJITCoordinator.noteGuestLaunch for diagnosis.
+    #
+    # 1.5.9 (still crashing, and no diagnostic log at all):
+    # the 1.5.8 record was queued on the main queue and
+    # written from a detached task, so it never landed.
+    # Now: detection also runs in LCAppModel.init (list
+    # display rescan for already-installed guests, applying
+    # the JIT migration + minimal-footprint settings before
+    # any launch), multitask is forced for detected guests
+    # (classic mode / per-app OFF / explicit parameter no
+    # longer fall back to in-process; the override is noted
+    # in the launch record), detected guests get the
+    # minimal footprint (dontInjectTweakLoader +
+    # dontLoadTweakLoader so neither TweakLoader's
+    # non-essential hooks nor SideStoreSupport load, and
+    # hideLiveContainer so the dyld image list shows the
+    # guest's own images), a pre-launch port-27042 conflict
+    # stops the launch with guidance, and the launch record
+    # is written synchronously before the guest starts.
     if 'AppNextJITExplicitOff' in text:
         fail('jit: LCAppModel.swift already patched')
     text = _replace(
@@ -583,6 +601,65 @@ def patch_auto_guest_jit(text, fail):
         "        }\n"
         "    }\n",
         1, 'LCAppModel JIT explicit off toggle', fail)
+    # 1.5.9: rescan already-installed guests when the list
+    # model is built, so detection / JIT migration /
+    # minimal-footprint settings are in place before the
+    # first launch under the new version (not only for
+    # freshly installed guests). Frameworks/ listing only.
+    text = _replace(
+        text,
+        "        for container in uiContainers {\n",
+        "        // 既存注入ゲストの再スキャン（一覧表示時）。\n"
+        "        // 検出したら自動JIT移行と最小フットプリント\n"
+        "        // （非必須フックを読み込まない設定）を先に適用する。\n"
+        "        do {\n"
+        "            let frameworksPath = (appInfo.bundlePath()\n"
+        "                as NSString).appendingPathComponent(\n"
+        "                    \"Frameworks\")\n"
+        "            let entries = (try? FileManager.default\n"
+        "                .contentsOfDirectory(\n"
+        "                    atPath: frameworksPath)) ?? []\n"
+        "            let injectionNames = entries.filter { entry in\n"
+        "                let lower = entry.lowercased()\n"
+        "                return lower.hasPrefix(\"frida-gadget\")\n"
+        "                    || lower.hasPrefix(\"h5frida\")\n"
+        "                    || lower.hasPrefix(\"h5gg\")\n"
+        "            }.sorted()\n"
+        "            if !injectionNames.isEmpty {\n"
+        "                appInfo.info().setValue(\n"
+        "                    NSNumber(value: true),\n"
+        "                    forKey: \"AppNextExistingInjection\")\n"
+        "                appInfo.info().setValue(\n"
+        "                    injectionNames,\n"
+        "                    forKey: \"AppNextExistingInjectionNames\")\n"
+        "                let explicitOn = (appInfo.info()\n"
+        "                    [\"AppNextJITExplicitOn\"] as? Bool)\n"
+        "                    ?? false\n"
+        "                if appInfo.isJITNeeded && !explicitOn\n"
+        "                    && !appInfo.is32bit {\n"
+        "                    appInfo.isJITNeeded = false\n"
+        "                    self.uiIsJITNeeded = false\n"
+        "                    appInfo.info().setValue(\n"
+        "                        NSNumber(value: true),\n"
+        "                        forKey: \"AppNextJITExplicitOff\")\n"
+        "                }\n"
+        "                if !appInfo.dontInjectTweakLoader {\n"
+        "                    appInfo.dontInjectTweakLoader = true\n"
+        "                    self.uiDontInjectTweakLoader = true\n"
+        "                }\n"
+        "                if !appInfo.dontLoadTweakLoader {\n"
+        "                    appInfo.dontLoadTweakLoader = true\n"
+        "                    self.uiDontLoadTweakLoader = true\n"
+        "                }\n"
+        "                if !appInfo.hideLiveContainer {\n"
+        "                    appInfo.hideLiveContainer = true\n"
+        "                    self.uiHideLiveContainer = true\n"
+        "                }\n"
+        "                appInfo.save()\n"
+        "            }\n"
+        "        }\n"
+        "        for container in uiContainers {\n",
+        1, 'LCAppModel existing injection rescan', fail)
     text = _replace(
         text,
         "        let multitask = classicMode == 0 ? "
@@ -606,6 +683,7 @@ def patch_auto_guest_jit(text, fail):
         "        }()\n"
         "        let appNextHasExistingInjection =\n"
         "            !appNextInjectionNames.isEmpty\n"
+        "        var appNextLaunchModeNote = \"\"\n"
         "        if bundleIdOverride == nil {\n"
         "            appInfo.info().setValue(\n"
         "                NSNumber(value: appNextHasExistingInjection),\n"
@@ -613,18 +691,94 @@ def patch_auto_guest_jit(text, fail):
         "            appInfo.info().setValue(\n"
         "                appNextInjectionNames,\n"
         "                forKey: \"AppNextExistingInjectionNames\")\n"
+        "            if appNextHasExistingInjection {\n"
+        "                // 最小フットプリント: 非必須フック\n"
+        "                // （通知転送・URL/シーン・ファイル選択・\n"
+        "                // ブランド置換等）を読み込まず、dyldの\n"
+        "                // イメージ一覧はゲスト自身のものにする。\n"
+        "                if !appInfo.dontInjectTweakLoader {\n"
+        "                    appInfo.dontInjectTweakLoader = true\n"
+        "                }\n"
+        "                if !appInfo.dontLoadTweakLoader {\n"
+        "                    appInfo.dontLoadTweakLoader = true\n"
+        "                }\n"
+        "                if !appInfo.hideLiveContainer {\n"
+        "                    appInfo.hideLiveContainer = true\n"
+        "                }\n"
+        "            }\n"
+        "            // ブートストラップ側が読む前に必ず保存する\n"
+        "            // （1.5.8は保存されず検出が伝わらない場合があった）。\n"
+        "            appInfo.save()\n"
         "        }\n"
         "        // 既存注入ゲストは、デバッガ接続を引き継ぐ\n"
-        "        // インプロセス起動を避けてマルチタスクを優先する\n"
-        "        // （明示指定・アプリ別OFF・クラシックモードは尊重）。\n"
-        "        if appNextHasExistingInjection && classicMode == 0\n"
-        "            && appNextMultitaskParam == nil\n"
-        "            && uiIsMultitaskModeSpecificed != .no {\n"
+        "        // インプロセス起動を避けてマルチタスクを強制する\n"
+        "        // （クラシックモード・アプリ別OFF・明示指定でも\n"
+        "        // 上書きし、理由は起動記録に残す）。\n"
+        "        if appNextHasExistingInjection && !appInfo.is32bit {\n"
         "            if #available(iOS 16.0, *) {\n"
+        "                if !multitask {\n"
+        "                    appNextLaunchModeNote =\n"
+        "                        \"既存注入のためマルチタスク強制\"\n"
+        "                        + (classicMode != 0\n"
+        "                            ? \"（クラシック指定を上書き）\"\n"
+        "                            : appNextMultitaskParam == false\n"
+        "                            ? \"（明示指定を上書き）\"\n"
+        "                            : uiIsMultitaskModeSpecificed == .no\n"
+        "                            ? \"（アプリ別OFFを上書き）\" : \"\")\n"
+        "                }\n"
         "                multitask = true\n"
         "            }\n"
         "        }\n",
         1, 'LCAppModel existing injection detection', fail)
+    # 1.5.9: an already-running multitask window is brought to
+    # front without reaching the launch record below; log that
+    # synchronously too. And if port 27042 already answers for
+    # a detected guest (leftover guest), stop before launch
+    # with guidance instead of letting frida's
+    # on_port_conflict=fail kill the new guest ~30s in.
+    text = _replace(
+        text,
+        "            if await bringExistingMultitaskWindowIfNeeded"
+        "(dataUUID: currentDataFolder, urlScheme: urlStr) {\n"
+        "                return\n"
+        "            }\n",
+        "            if await bringExistingMultitaskWindowIfNeeded"
+        "(dataUUID: currentDataFolder, urlScheme: urlStr) {\n"
+        "                if bundleIdOverride == nil {\n"
+        "                    AppNextJITCoordinator"
+        ".appendDiagnosticSync(\n"
+        "                        \"ゲスト起動記録 \"\n"
+        "                        + (appInfo.displayName() ?? \"アプリ\")\n"
+        "                        + \": 既存のマルチタスクウィンドウを\"\n"
+        "                        + \"前面化（新規起動なし） / 既存注入=\"\n"
+        "                        + (appNextInjectionNames.isEmpty\n"
+        "                            ? \"なし\"\n"
+        "                            : appNextInjectionNames\n"
+        "                                .joined(separator: \", \")))\n"
+        "                }\n"
+        "                return\n"
+        "            }\n",
+        1, 'LCAppModel existing window log', fail)
+    text = _replace(
+        text,
+        "        // this is rerouted to bringing app to front, "
+        "so not needed here?\n",
+        "        if appNextHasExistingInjection\n"
+        "            && bundleIdOverride == nil\n"
+        "            && AppNextJITCoordinator.port27042Responds() {\n"
+        "            AppNextJITCoordinator.appendDiagnosticSync(\n"
+        "                \"ゲスト起動中止 \"\n"
+        "                + (appInfo.displayName() ?? \"アプリ\")\n"
+        "                + \": 起動前ポート27042応答あり\"\n"
+        "                + \"（前回ゲスト残存の疑い）\")\n"
+        "            throw \"前回のゲストが残っている可能性が\"\n"
+        "                + \"あります。マルチタスク画面でこのアプリを\"\n"
+        "                + \"完全に終了してから、もう一度起動して\"\n"
+        "                + \"ください。\"\n"
+        "        }\n"
+        "        // this is rerouted to bringing app to front, "
+        "so not needed here?\n",
+        1, 'LCAppModel port conflict guard', fail)
     return _replace(
         text,
         "        var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit\n",
@@ -693,16 +847,18 @@ def patch_auto_guest_jit(text, fail):
         "                : appNextInjectionNames"
         ".joined(separator: \", \")\n"
         "            let appNextEffectiveJIT = forceJIT ?? jitNeeded\n"
-        "            DispatchQueue.main.async {\n"
-        "                AppNextJITCoordinator.shared\n"
-        "                    .appendDiagnostic(appNextJITLogLine)\n"
-        "                AppNextJITCoordinator.shared.noteGuestLaunch(\n"
-        "                    name: appNextGuestName,\n"
-        "                    reason: appNextJITReason,\n"
-        "                    injection: appNextInjectionText,\n"
-        "                    multitask: multitask,\n"
-        "                    jit: appNextEffectiveJIT)\n"
-        "            }\n"
+        "            // 同期で記録してからゲストを起動する\n"
+        "            // （非同期だとブートストラップに追い越されて\n"
+        "            // ログが残らない。1.5.8の「ログなし」対策）。\n"
+        "            AppNextJITCoordinator.appendDiagnosticSync(\n"
+        "                appNextJITLogLine)\n"
+        "            AppNextJITCoordinator.noteGuestLaunchSync(\n"
+        "                name: appNextGuestName,\n"
+        "                reason: appNextJITReason,\n"
+        "                injection: appNextInjectionText,\n"
+        "                multitask: multitask,\n"
+        "                jit: appNextEffectiveJIT,\n"
+        "                modeNote: appNextLaunchModeNote)\n"
         "        }\n",
         1, 'LCAppModel auto guest JIT', fail)
 
