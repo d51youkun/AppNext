@@ -470,6 +470,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// previous manual success and only when every precondition
     /// already holds. Any failure leaves the manual button as-is.
     func autoEnableIfNeeded() {
+        checkGuestExitIfNeeded()
         seedBuiltInEnablerIfNeeded()
         seedAutoJITIfNeeded()
         // StikDebug等で既にJITが付いている場合も「1度有効化した」
@@ -700,6 +701,107 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         LCUtils.appGroupUserDefault.set(
             true, forKey: "AppNextJITAutoGuestLaunch")
         appendDiagnostic("外部経路でデバッガ接続を確認（次回から自動）")
+    }
+
+    // MARK: - Guest launch / exit diagnostics (1.5.8)
+    //
+    // A guest carrying its own injection (frida-gadget /
+    // h5frida / H5GG in Frameworks/) exited about 30 seconds
+    // after launch with nothing turned on (2026-12-19). The
+    // launch decision in LCAppModel now keeps such guests
+    // out of automatic JIT and prefers multitask launch (a
+    // separate process that does not inherit this host's
+    // debugger attachment); this record is what makes the
+    // next device report decidable: launch time, JIT
+    // decision reason, detected injection, launch mode,
+    // host debugger state and whether port 27042 already
+    // answered before the guest started (a leftover guest
+    // would make frida's on_port_conflict=fail fire).
+
+    static func port27042Responds() -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout,
+                   socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                   socklen_t(MemoryLayout<timeval>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(27042).bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0,
+                        socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return rc == 0
+    }
+
+    func noteGuestLaunch(name: String, reason: String,
+                         injection: String, multitask: Bool,
+                         jit: Bool) {
+        let defaults = LCUtils.appGroupUserDefault
+        defaults.set(name, forKey: "AppNextGuestLaunchName")
+        defaults.set(Date().timeIntervalSince1970,
+                     forKey: "AppNextGuestLaunchAt")
+        defaults.set(reason, forKey: "AppNextGuestLaunchReason")
+        defaults.set(injection,
+                     forKey: "AppNextGuestLaunchInjection")
+        defaults.set(multitask,
+                     forKey: "AppNextGuestLaunchMultitask")
+        let portBefore = Self.port27042Responds()
+        appendDiagnostic(
+            "ゲスト起動記録 \(name): JIT判定=\(reason)"
+            + " / 既存注入=\(injection)"
+            + " / 起動方式=\(multitask ? "マルチタスク" : "インプロセス")"
+            + " / JIT起動=\(jit ? "あり" : "なし")"
+            + " / ホストデバッガ接続=\(Self.isDebugged ? "あり" : "なし")"
+            + " / 起動前ポート27042=\(portBefore ? "応答あり（前回ゲスト残存の疑い）" : "応答なし")")
+        if injection != "なし" && !multitask && Self.isDebugged {
+            appendDiagnostic(
+                "注意 \(name): 既存注入ゲストがデバッガ接続済みの"
+                + "ホスト内で起動しています。約30秒で落ちる場合は、"
+                + "AppNextを再起動してJITを有効化する前に"
+                + "このアプリを最初に起動してください")
+        }
+    }
+
+    /// Report the previous guest launch once it is over.
+    /// In-process guests die with the host, so the record
+    /// surviving into a fresh host process is itself the
+    /// exit signal; multitask guests are only reported when
+    /// port 27042 no longer answers. Elapsed time is to the
+    /// confirmation point, and jetsam stays an estimate.
+    func checkGuestExitIfNeeded() {
+        let defaults = LCUtils.appGroupUserDefault
+        guard let name = defaults.string(
+                  forKey: "AppNextGuestLaunchName"),
+              !name.isEmpty else { return }
+        let startedAt = defaults.double(
+            forKey: "AppNextGuestLaunchAt")
+        guard startedAt > 0 else { return }
+        let elapsed = Date().timeIntervalSince1970 - startedAt
+        guard elapsed > 20 else { return }
+        let multitask = defaults.bool(
+            forKey: "AppNextGuestLaunchMultitask")
+        let portNow = Self.port27042Responds()
+        if multitask && portNow { return }
+        let reason = defaults.string(
+            forKey: "AppNextGuestLaunchReason") ?? "不明"
+        let injection = defaults.string(
+            forKey: "AppNextGuestLaunchInjection") ?? "不明"
+        appendDiagnostic(
+            "ゲスト終了確認（推定） \(name): 起動から確認まで約"
+            + "\(Int(elapsed))秒 / JIT判定=\(reason)"
+            + " / 既存注入=\(injection)"
+            + " / 起動方式=\(multitask ? "マルチタスク" : "インプロセス")"
+            + " / 現在ポート27042=\(portNow ? "応答あり" : "応答なし")"
+            + " / メモリ不足（jetsam）の可能性は推定です")
+        defaults.removeObject(forKey: "AppNextGuestLaunchName")
+        defaults.removeObject(forKey: "AppNextGuestLaunchAt")
     }
 
     // MARK: - AppNextVPN (WireGuard loopback, LocalDevVPN代替)
