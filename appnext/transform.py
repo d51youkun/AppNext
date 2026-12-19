@@ -40,6 +40,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jit_transform import step_jit  # noqa: E402
+from share_transform import step_share_links  # noqa: E402
 
 NEW_NAME = 'AppNext'
 URL_RE = re.compile(r'https?://[^\s)\]]+')
@@ -1887,6 +1888,7 @@ def main():
     step_source_fix(args.tree)
     step_widget(args.tree, args.hostsign)
     step_siriguard(args.tree, args.hostsign)
+    step_share_links(args.tree, fail, log)
     step_display_names(args.tree)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)
