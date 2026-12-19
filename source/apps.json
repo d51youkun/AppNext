@@ -12,14 +12,22 @@
       "developerName": "夏村洋平",
       "subtitle": "iOSアプリを実際にインストールせずに実行できます",
       "localizedDescription": "AppNext は、iOSアプリを実際にインストールせずに実行できるアプリコンテナです。内蔵ストア AppNextStore を同梱し、日本語化・青テーマ・新しいアイコンを適用、JITデバッガ（StikDebug）も同梱しています。ショートカットも日本語表示です。",
-      "version": "1.5.6",
-      "versionDate": "2026-12-18T11:11:03Z",
-      "versionDescription": "AppNext 1.5.6：内蔵ストアは AppNextStore（デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。ショートカットも日本語表示です。",
-      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.5.6/AppNext.ipa",
+      "version": "1.5.7",
+      "versionDate": "2026-12-19T05:13:54Z",
+      "versionDescription": "AppNext 1.5.7：内蔵ストアは AppNextStore（デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。ショートカットも日本語表示です。",
+      "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.5.7/AppNext.ipa",
       "iconURL": "https://appnext-mods-source.by-youhei.workers.dev/icon/appnext.png",
       "tintColor": "#007AFF",
-      "size": 45249233,
+      "size": 45257458,
       "versions": [
+        {
+          "version": "1.5.7",
+          "date": "2026-12-19T05:13:54Z",
+          "localizedDescription": "AppNext 1.5.7：内蔵ストアは AppNextStore（デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。ショートカットも日本語表示です。",
+          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.5.7/AppNext.ipa",
+          "size": 45257458,
+          "buildVersion": "1.5.7"
+        },
         {
           "version": "1.5.6",
           "date": "2026-12-18T11:11:03Z",
@@ -91,14 +99,6 @@
           "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.4.16/AppNext.ipa",
           "size": 48787151,
           "buildVersion": "1.4.16"
-        },
-        {
-          "version": "1.4.15",
-          "date": "2026-12-13T08:20:41Z",
-          "localizedDescription": "AppNext 1.4.15：設定メニューにJIT有効化を組み込み、対象は署名して入れたアプリだけに絞りました。信頼の通知が出ない場合の案内も追加。起動経路は安定版1.4.4のままです。",
-          "downloadURL": "https://github.com/d51youkun/AppNext/releases/download/appnext-1.4.15/AppNext.ipa",
-          "size": 48782642,
-          "buildVersion": "1.4.15"
         }
       ]
     }
@@ -108,14 +108,14 @@
   ],
   "news": [
     {
-      "title": "AppNext 1.5.6",
-      "identifier": "appnext-1.5.6",
-      "caption": "AppNext 1.5.6：内蔵ストアは AppNextStore（デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。ショートカットも日本語表示です。",
-      "date": "2026-12-18T11:11:03Z",
+      "title": "AppNext 1.5.7",
+      "identifier": "appnext-1.5.7",
+      "caption": "AppNext 1.5.7：内蔵ストアは AppNextStore（デフォルト色は青、日本語表示）。Apple ID ログインは AppNextStore の仕組みで行い、抽出された証明書は JITレス配置と本体側の署名・リフレッシュに自動で使われます。ログイン時の anisette 設定（リモートサーバー＋Client Info）は初回起動時に自動で整えます。StikDebug 同梱。ショートカットも日本語表示です。",
+      "date": "2026-12-19T05:13:54Z",
       "tintColor": "#007AFF",
       "imageURL": "https://appnext-mods-source.by-youhei.workers.dev/icon/appnext.png",
       "appID": "com.kdt.livecontainer",
-      "url": "https://github.com/d51youkun/AppNext/releases/tag/appnext-1.5.6",
+      "url": "https://github.com/d51youkun/AppNext/releases/tag/appnext-1.5.7",
       "notify": true
     }
   ]
