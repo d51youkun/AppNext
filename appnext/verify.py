@@ -634,6 +634,19 @@ def main():
     # untouched must launch normally (no JIT menu). The long
     # diagnostic reason literal is the binary trace that the
     # global auto flag no longer forces unset guests into JIT.
+    # 1.5.7: share-sheet URL conversion table in the share
+    # extension (YouTube URL -> LINE must become share text,
+    # not a raw https URL LINE cannot open).
+    share_bin = (blob('PlugIns/ShareExtension.appex/ShareExtension')
+                 if exists('PlugIns/ShareExtension.appex/ShareExtension')
+                 else b'')
+    check('share link conversion trace',
+          b'line://msg/text/' in share_bin
+          and b'youtube://www.youtube.com/watch?v=' in share_bin
+          and b'twitter://status?id=' in share_bin
+          and b'discord://invite/' in share_bin
+          and b'tg://resolve?domain=' in share_bin
+          and b'whatsapp://send?text=' in share_bin)
     check('jit unset guest normal launch trace',
           '通常（JITオプション未設定のためメニューなし）'.encode()
           in swiftui
