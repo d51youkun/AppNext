@@ -932,6 +932,42 @@ def step_notification(tree, hostsign_dir):
              're-check the AppNext replacement')
     shutil.copyfile(src, dest)
     log('  notification: guest forwarding hook installed')
+    # 1.5.9 minimal footprint: a guest carrying its own
+    # injection (frida-gadget / h5frida / H5GG, detected by
+    # the host and recorded as AppNextExistingInjection in
+    # LCAppInfo) must not get the non-essential TweakLoader
+    # hooks. Essential container emulation (home/tmp paths,
+    # NSUserDefaults, keychain, file-manager and dyld image
+    # handling in LCBootstrap/Tweaks) is untouched; only the
+    # URL/scene routing, document-picker and background-task
+    # identifier hooks bail out here, notification forwarding
+    # bails in our Notification.m, and SideStoreSupport
+    # (brand strings etc.) is not loaded because the host
+    # sets dontInjectTweakLoader/dontLoadTweakLoader for
+    # such guests. SiriGuard stays: it only makes SiriKit
+    # entry points fail soft instead of dying at launch.
+    guard = ('    if ([NSUserDefaults.guestAppInfo'
+             '[@\"AppNextExistingInjection\"] boolValue]) return;\n')
+    for name, anchor in (
+        ('UIKit+GuestHooks.m',
+         'static void UIKitGuestHooksInit() {\n'
+         '    if(!NSUserDefaults.lcGuestAppId) return;\n'),
+        ('DocumentPicker.m',
+         'static void NSFMGuestHooksInit() {\n'
+         '    if(!NSUserDefaults.lcGuestAppId) return;\n'),
+        ('BackgroundTasks.m',
+         'static void BackgroundTasksGuestHooksInit(void) {\n'),
+    ):
+        path = os.path.join(tree, 'TweakLoader', name)
+        text = open(path, encoding='utf-8').read()
+        if text.count(anchor) != 1:
+            fail(f'TweakLoader/{name} constructor anchor '
+                 f'count {text.count(anchor)} != 1; '
+                 're-check minimal-footprint guard')
+        text = text.replace(anchor, anchor + guard, 1)
+        open(path, 'w', encoding='utf-8').write(text)
+    log('  minimal footprint: non-essential guest hooks '
+        'skip existing-injection guests')
 
 
 def step_siriguard(tree, hostsign_dir):
