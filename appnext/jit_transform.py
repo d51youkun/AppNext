@@ -548,6 +548,17 @@ def patch_auto_guest_jit(text, fail):
     # back. Turning the toggle ON clears the explicit OFF.
     # A deep-link jit=true/false (forceJIT) still wins for that
     # one launch, without rewriting the saved setting.
+    #
+    # 1.5.8: a guest carrying its own injection (frida-gadget /
+    # h5frida / H5GG in Frameworks/) exited ~30s after launch
+    # with nothing turned on (2026-12-19). Such guests are
+    # detected at launch, cached in LCAppInfo, kept out of
+    # automatic JIT (a past automatic isJITNeeded=true is
+    # migrated off unless the toggle was explicitly turned
+    # ON, recorded as AppNextJITExplicitOn), and prefer
+    # multitask launch so they do not inherit this host's
+    # debugger attachment. The launch is recorded through
+    # AppNextJITCoordinator.noteGuestLaunch for diagnosis.
     if 'AppNextJITExplicitOff' in text:
         fail('jit: LCAppModel.swift already patched')
     text = _replace(
@@ -565,10 +576,55 @@ def patch_auto_guest_jit(text, fail):
         "            appInfo.info().setValue(\n"
         "                NSNumber(value: !uiIsJITNeeded),\n"
         "                forKey: \"AppNextJITExplicitOff\")\n"
+        "            appInfo.info().setValue(\n"
+        "                NSNumber(value: uiIsJITNeeded),\n"
+        "                forKey: \"AppNextJITExplicitOn\")\n"
         "            appInfo.save()\n"
         "        }\n"
         "    }\n",
         1, 'LCAppModel JIT explicit off toggle', fail)
+    text = _replace(
+        text,
+        "        let multitask = classicMode == 0 ? "
+        "(multitask ?? shouldLaunchInMultitaskMode) : false\n",
+        "        let appNextMultitaskParam = multitask\n"
+        "        var multitask = classicMode == 0 ? "
+        "(appNextMultitaskParam ?? shouldLaunchInMultitaskMode)"
+        " : false\n"
+        "        // 既存注入（frida-gadget / h5frida / H5GG）の検出。\n"
+        "        let appNextInjectionNames: [String] = {\n"
+        "            let frameworksPath = (appInfo.bundlePath()"
+        " as NSString).appendingPathComponent(\"Frameworks\")\n"
+        "            let entries = (try? FileManager.default"
+        ".contentsOfDirectory(atPath: frameworksPath)) ?? []\n"
+        "            return entries.filter { entry in\n"
+        "                let lower = entry.lowercased()\n"
+        "                return lower.hasPrefix(\"frida-gadget\")\n"
+        "                    || lower.hasPrefix(\"h5frida\")\n"
+        "                    || lower.hasPrefix(\"h5gg\")\n"
+        "            }.sorted()\n"
+        "        }()\n"
+        "        let appNextHasExistingInjection =\n"
+        "            !appNextInjectionNames.isEmpty\n"
+        "        if bundleIdOverride == nil {\n"
+        "            appInfo.info().setValue(\n"
+        "                NSNumber(value: appNextHasExistingInjection),\n"
+        "                forKey: \"AppNextExistingInjection\")\n"
+        "            appInfo.info().setValue(\n"
+        "                appNextInjectionNames,\n"
+        "                forKey: \"AppNextExistingInjectionNames\")\n"
+        "        }\n"
+        "        // 既存注入ゲストは、デバッガ接続を引き継ぐ\n"
+        "        // インプロセス起動を避けてマルチタスクを優先する\n"
+        "        // （明示指定・アプリ別OFF・クラシックモードは尊重）。\n"
+        "        if appNextHasExistingInjection && classicMode == 0\n"
+        "            && appNextMultitaskParam == nil\n"
+        "            && uiIsMultitaskModeSpecificed != .no {\n"
+        "            if #available(iOS 16.0, *) {\n"
+        "                multitask = true\n"
+        "            }\n"
+        "        }\n",
+        1, 'LCAppModel existing injection detection', fail)
     return _replace(
         text,
         "        var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit\n",
@@ -576,12 +632,34 @@ def patch_auto_guest_jit(text, fail):
         "        let appNextJITExplicitOff =\n"
         "            (appInfo.info()[\"AppNextJITExplicitOff\"]"
         " as? Bool) ?? false\n"
+        "        let appNextJITExplicitOn =\n"
+        "            (appInfo.info()[\"AppNextJITExplicitOn\"]"
+        " as? Bool) ?? false\n"
         "        var appNextJITReason = appInfo.isJITNeeded\n"
-        "            ? \"明示ON\"\n"
+        "            ? (appNextJITExplicitOn ? \"明示ON\" : \"アプリ設定ON\")\n"
         "            : \"通常（JITオプション未設定のためメニューなし）\"\n"
         "        if appNextJITExplicitOff && !appInfo.is32bit {\n"
         "            jitNeeded = false\n"
         "            appNextJITReason = \"明示OFF\"\n"
+        "        }\n"
+        "        // 既存注入ゲストは自動JITの対象外。過去の自動JITで\n"
+        "        // 書かれたisJITNeeded=trueは、明示ONでなければ\n"
+        "        // 自動由来とみなして解除する（移行）。\n"
+        "        if appNextHasExistingInjection\n"
+        "            && !appNextJITExplicitOn && !appInfo.is32bit\n"
+        "            && forceJIT != true {\n"
+        "            if appInfo.isJITNeeded {\n"
+        "                appInfo.isJITNeeded = false\n"
+        "                appInfo.info().setValue(\n"
+        "                    NSNumber(value: true),\n"
+        "                    forKey: \"AppNextJITExplicitOff\")\n"
+        "                appNextJITReason = \"既存注入のため自動JITなし\"\n"
+        "                    + \"（過去の自動設定を解除）\"\n"
+        "            } else {\n"
+        "                appNextJITReason = \"既存注入のため自動JITなし\"\n"
+        "            }\n"
+        "            jitNeeded = false\n"
+        "            appInfo.save()\n"
         "        }\n"
         # 一度JITで起動したアプリは次回から自動でJIT起動
         # (2026-12-17)。従来の自動フラグは内蔵JITの成功時だけ
@@ -589,7 +667,8 @@ def patch_auto_guest_jit(text, fail):
         # ため、ゲスト単位でも保持する。明示OFFのゲストには
         # 書き戻さない。
         "        if jitNeeded && bundleIdOverride == nil\n"
-        "            && !appNextJITExplicitOff {\n"
+        "            && !appNextJITExplicitOff\n"
+        "            && !appNextHasExistingInjection {\n"
         "            if !appInfo.isJITNeeded {\n"
         "                appInfo.isJITNeeded = true\n"
         "                appInfo.save()\n"
@@ -606,9 +685,22 @@ def patch_auto_guest_jit(text, fail):
         "            let appNextJITLogLine = \"JIT判定 \"\n"
         "                + appInfo.displayName() + \": \"\n"
         "                + appNextJITReason\n"
+        "            let appNextGuestName = appInfo.displayName()\n"
+        "            let appNextInjectionText =\n"
+        "                appNextInjectionNames.isEmpty\n"
+        "                ? \"なし\"\n"
+        "                : appNextInjectionNames"
+        ".joined(separator: \", \")\n"
+        "            let appNextEffectiveJIT = forceJIT ?? jitNeeded\n"
         "            DispatchQueue.main.async {\n"
         "                AppNextJITCoordinator.shared\n"
         "                    .appendDiagnostic(appNextJITLogLine)\n"
+        "                AppNextJITCoordinator.shared.noteGuestLaunch(\n"
+        "                    name: appNextGuestName,\n"
+        "                    reason: appNextJITReason,\n"
+        "                    injection: appNextInjectionText,\n"
+        "                    multitask: multitask,\n"
+        "                    jit: appNextEffectiveJIT)\n"
         "            }\n"
         "        }\n",
         1, 'LCAppModel auto guest JIT', fail)
