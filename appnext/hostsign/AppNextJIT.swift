@@ -469,8 +469,32 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// Automatic enable on launch, once per process, only after a
     /// previous manual success and only when every precondition
     /// already holds. Any failure leaves the manual button as-is.
+    private var memoryWarningObserverInstalled = false
+
+    /// Record host memory warnings while a guest launch record
+    /// is outstanding (jetsam estimate material for the exit
+    /// check; the guest itself runs in another process in
+    /// multitask mode, so this never proves jetsam).
+    func installMemoryWarningObserverIfNeeded() {
+        guard !memoryWarningObserverInstalled else { return }
+        memoryWarningObserverInstalled = true
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: nil) { _ in
+            let defaults = LCUtils.appGroupUserDefault
+            guard defaults.string(
+                forKey: "AppNextGuestLaunchName") != nil
+            else { return }
+            defaults.set(Date().timeIntervalSince1970,
+                         forKey: "AppNextGuestMemoryWarningAt")
+            defaults.synchronize()
+        }
+    }
+
     func autoEnableIfNeeded() {
+        installMemoryWarningObserverIfNeeded()
         checkGuestExitIfNeeded()
+        loadDiagnostic()
         seedBuiltInEnablerIfNeeded()
         seedAutoJITIfNeeded()
         // StikDebug等で既にJITが付いている場合も「1度有効化した」
@@ -488,6 +512,26 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !self.running, !self.sessionEnabled,
                   !Self.isDebugged else { return }
+            // 1.5.9: do not attach a debugger to the host while
+            // a guest carrying its own injection (frida/H5GG)
+            // is running from a launch in the last 3 minutes.
+            // Multitask guests are a separate process, but the
+            // ordering removes one more host-side difference
+            // while that guest is up; manual enable still works.
+            let defaults = LCUtils.appGroupUserDefault
+            let guestLaunchedAt = defaults.double(
+                forKey: "AppNextGuestLaunchAt")
+            let guestInjection = defaults.string(
+                forKey: "AppNextGuestLaunchInjection") ?? "なし"
+            if guestInjection != "なし",
+               guestLaunchedAt > 0,
+               Date().timeIntervalSince1970 - guestLaunchedAt < 180,
+               Self.port27042Responds() {
+                self.appendDiagnostic(
+                    "自動JIT接続を延期: 既存注入ゲスト稼働中のため"
+                    + "（手動の有効化はそのまま使えます）")
+                return
+            }
             self.run(.enable)
         }
     }
@@ -521,7 +565,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
 
     /// CS_DEBUGGED: a debugger (StikJIT script / StikDebug) is
     /// attached to this process right now.
-    static var isDebugged: Bool {
+    nonisolated static var isDebugged: Bool {
         var flags: UInt32 = 0
         let rc = appNextCSOps(getpid(), 0 /* CS_OPS_STATUS */,
                               &flags, MemoryLayout<UInt32>.size)
@@ -657,40 +701,80 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
 
     /// JIT試行の結果を1行追記する（直近40行保持）。
     /// ペアリングデータ等の秘密は書かない。
-    func appendDiagnostic(_ line: String) {
+    ///
+    /// 1.5.9: the write is synchronous (append + fsync on the
+    /// caller's thread) and always re-reads the file first.
+    /// The 1.5.8 version wrote from a detached utility task
+    /// and only from the in-memory copy: a guest launch that
+    /// took over the main runloop (or crashed the host) lost
+    /// the record before the task ran, another container's
+    /// record could be overwritten by a stale in-memory copy,
+    /// and loadDiagnostic() never refreshed a non-empty
+    /// in-memory copy -- together the "ログなし" report.
+    private static let diagnosticLock = NSLock()
+
+    nonisolated static func diagnosticLogURL() -> URL? {
+        guard let shared = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier:
+                LCSharedUtils.appGroupID()) else { return nil }
+        let dir = shared.appendingPathComponent(
+            "LiveContainer", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("AppNextJITLog.txt")
+    }
+
+    /// Append one line synchronously and fsync before
+    /// returning, so the record survives the guest launch
+    /// (and a host crash) that immediately follows. Safe to
+    /// call from any thread / actor.
+    @discardableResult
+    nonisolated static func appendDiagnosticSync(
+        _ line: String) -> String {
+        diagnosticLock.lock()
+        defer { diagnosticLock.unlock() }
         let stamp = ISO8601DateFormatter().string(from: Date())
         let entry = "[\(stamp)] \(line)"
-        var lines = diagnosticText.isEmpty
-            ? [] : diagnosticText.components(separatedBy: "\n")
-        lines.append(entry)
-        if lines.count > 40 { lines.removeFirst(lines.count - 40) }
-        diagnosticText = lines.joined(separator: "\n")
-        // File write off the main thread: this is called from
-        // guest-launch decisions and must never stall the UI.
-        let snapshot = diagnosticText
-        Task.detached(priority: .utility) {
-            guard let shared = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier:
-                    LCSharedUtils.appGroupID()) else { return }
-            let dir = shared.appendingPathComponent(
-                "LiveContainer", isDirectory: true)
-            try? FileManager.default.createDirectory(
-                at: dir, withIntermediateDirectories: true)
-            try? snapshot.write(
-                to: dir.appendingPathComponent("AppNextJITLog.txt"),
-                atomically: true, encoding: .utf8)
+        guard let url = diagnosticLogURL() else { return entry }
+        var lines: [String] = []
+        if let text = try? String(contentsOf: url,
+                                  encoding: .utf8),
+           !text.isEmpty {
+            lines = text.components(separatedBy: "\n")
+                .filter { !$0.isEmpty }
         }
+        lines.append(entry)
+        if lines.count > 40 {
+            lines.removeFirst(lines.count - 40)
+        }
+        let snapshot = lines.joined(separator: "\n") + "\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.truncateFile(atOffset: 0)
+            handle.write(Data(snapshot.utf8))
+            handle.synchronizeFile()
+            handle.closeFile()
+        } else {
+            try? snapshot.write(to: url, atomically: false,
+                                encoding: .utf8)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.synchronizeFile()
+                handle.closeFile()
+            }
+        }
+        return snapshot
+    }
+
+    func appendDiagnostic(_ line: String) {
+        diagnosticText = Self.appendDiagnosticSync(line)
     }
 
     func loadDiagnostic() {
-        guard diagnosticText.isEmpty,
-              let shared = FileManager.default.containerURL(
-                  forSecurityApplicationGroupIdentifier:
-                      LCSharedUtils.appGroupID()),
-              let text = try? String(
-                  contentsOf: shared.appendingPathComponent(
-                      "LiveContainer/AppNextJITLog.txt"),
-                  encoding: .utf8) else { return }
+        // Always reload: another container / extension process
+        // may have appended since this process last looked.
+        guard let url = Self.diagnosticLogURL(),
+              let text = try? String(contentsOf: url,
+                                     encoding: .utf8)
+        else { return }
         diagnosticText = text
     }
 
@@ -718,7 +802,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     // answered before the guest started (a leftover guest
     // would make frida's on_port_conflict=fail fire).
 
-    static func port27042Responds() -> Bool {
+    nonisolated static func port27042Responds() -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
@@ -740,9 +824,33 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         return rc == 0
     }
 
-    func noteGuestLaunch(name: String, reason: String,
-                         injection: String, multitask: Bool,
-                         jit: Bool) {
+    /// Host physical footprint in MB (jetsam estimate material;
+    /// the guest runs in another process in multitask mode, so
+    /// this is the host side only and stays an estimate).
+    nonisolated static func physFootprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size
+            / MemoryLayout<integer_t>.size)
+        let rc = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self,
+                                  capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO),
+                          $0, &count)
+            }
+        }
+        guard rc == KERN_SUCCESS else { return -1 }
+        return Int(info.phys_footprint / (1024 * 1024))
+    }
+
+    /// Record a guest launch synchronously, before the guest
+    /// starts. Called directly from LCAppModel.runApp (no
+    /// main-queue hop: in 1.5.8 the record was queued with
+    /// DispatchQueue.main.async and the guest bootstrap took
+    /// over the runloop before it ran, so nothing was logged).
+    nonisolated static func noteGuestLaunchSync(
+        name: String, reason: String, injection: String,
+        multitask: Bool, jit: Bool, modeNote: String = "") {
         let defaults = LCUtils.appGroupUserDefault
         defaults.set(name, forKey: "AppNextGuestLaunchName")
         defaults.set(Date().timeIntervalSince1970,
@@ -752,21 +860,35 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
                      forKey: "AppNextGuestLaunchInjection")
         defaults.set(multitask,
                      forKey: "AppNextGuestLaunchMultitask")
-        let portBefore = Self.port27042Responds()
-        appendDiagnostic(
+        defaults.removeObject(
+            forKey: "AppNextGuestMemoryWarningAt")
+        defaults.synchronize()
+        let portBefore = port27042Responds()
+        appendDiagnosticSync(
             "ゲスト起動記録 \(name): JIT判定=\(reason)"
             + " / 既存注入=\(injection)"
             + " / 起動方式=\(multitask ? "マルチタスク" : "インプロセス")"
+            + (modeNote.isEmpty ? "" : "（\(modeNote)）")
             + " / JIT起動=\(jit ? "あり" : "なし")"
-            + " / ホストデバッガ接続=\(Self.isDebugged ? "あり" : "なし")"
-            + " / 起動前ポート27042=\(portBefore ? "応答あり（前回ゲスト残存の疑い）" : "応答なし")")
-        if injection != "なし" && !multitask && Self.isDebugged {
-            appendDiagnostic(
+            + " / ホストデバッガ接続=\(isDebugged ? "あり" : "なし")"
+            + " / 起動前ポート27042=\(portBefore ? "応答あり（前回ゲスト残存の疑い）" : "応答なし")"
+            + " / ホストメモリ約\(physFootprintMB())MB")
+        if injection != "なし" && !multitask && isDebugged {
+            appendDiagnosticSync(
                 "注意 \(name): 既存注入ゲストがデバッガ接続済みの"
                 + "ホスト内で起動しています。約30秒で落ちる場合は、"
                 + "AppNextを再起動してJITを有効化する前に"
                 + "このアプリを最初に起動してください")
         }
+    }
+
+    func noteGuestLaunch(name: String, reason: String,
+                         injection: String, multitask: Bool,
+                         jit: Bool) {
+        Self.noteGuestLaunchSync(
+            name: name, reason: reason, injection: injection,
+            multitask: multitask, jit: jit)
+        loadDiagnostic()
     }
 
     /// Report the previous guest launch once it is over.
@@ -793,15 +915,25 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             forKey: "AppNextGuestLaunchReason") ?? "不明"
         let injection = defaults.string(
             forKey: "AppNextGuestLaunchInjection") ?? "不明"
+        let memoryWarningAt = defaults.double(
+            forKey: "AppNextGuestMemoryWarningAt")
+        let memoryWarning = memoryWarningAt > startedAt
+            ? "起動後約\(Int(memoryWarningAt - startedAt))秒で受信"
+            : "なし"
         appendDiagnostic(
             "ゲスト終了確認（推定） \(name): 起動から確認まで約"
             + "\(Int(elapsed))秒 / JIT判定=\(reason)"
             + " / 既存注入=\(injection)"
             + " / 起動方式=\(multitask ? "マルチタスク" : "インプロセス")"
             + " / 現在ポート27042=\(portNow ? "応答あり" : "応答なし")"
+            + " / ホストメモリ警告=\(memoryWarning)"
+            + " / ホストメモリ約\(Self.physFootprintMB())MB"
             + " / メモリ不足（jetsam）の可能性は推定です")
         defaults.removeObject(forKey: "AppNextGuestLaunchName")
         defaults.removeObject(forKey: "AppNextGuestLaunchAt")
+        defaults.removeObject(
+            forKey: "AppNextGuestMemoryWarningAt")
+        defaults.synchronize()
     }
 
     // MARK: - AppNextVPN (WireGuard loopback, LocalDevVPN代替)
@@ -1818,7 +1950,7 @@ struct AppNextJITSection: View {
                         .fontWeight(.bold)
                     Text(jit.diagnosticText
                         .components(separatedBy: "\n")
-                        .suffix(6).joined(separator: "\n"))
+                        .suffix(12).joined(separator: "\n"))
                         .font(.system(.caption2, design: .monospaced))
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
