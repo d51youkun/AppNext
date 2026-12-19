@@ -320,6 +320,15 @@ static void AppNextInstallHook(Class cls, SEL sel, IMP hook, void **orig) {
 
 __attribute__((constructor))
 static void UNHooksInit(void) {
+    // 1.5.9 minimal footprint: a guest carrying its own
+    // injection (frida-gadget / h5frida / H5GG, detected by
+    // the host and recorded in LCAppInfo) gets no
+    // non-essential guest hooks at all. Notification
+    // forwarding is non-essential for such guests.
+    if ([NSUserDefaults.guestAppInfo[@"AppNextExistingInjection"]
+            boolValue]) {
+        return;
+    }
     // Install unconditionally; each hook checks guest state
     // and the toggle at call time. The old constructor-time
     // early return could disable forwarding for the whole
