@@ -39,7 +39,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: appnext-auto-follow
+  group: appnext-auto-follow-v2
   cancel-in-progress: false
 
 jobs:
