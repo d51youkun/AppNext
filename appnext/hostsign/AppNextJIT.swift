@@ -711,7 +711,7 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
     /// record could be overwritten by a stale in-memory copy,
     /// and loadDiagnostic() never refreshed a non-empty
     /// in-memory copy -- together the "ログなし" report.
-    private static let diagnosticLock = NSLock()
+    nonisolated(unsafe) private static let diagnosticLock = NSLock()
 
     nonisolated static func diagnosticLogURL() -> URL? {
         guard let shared = FileManager.default.containerURL(
