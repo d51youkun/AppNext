@@ -652,6 +652,22 @@ def main():
           in swiftui
           or '通常（JITオプション未設定のためメニューなし）'
           .encode('utf-16-le') in swiftui)
+    # 1.5.8: guests carrying their own injection
+    # (frida-gadget / h5frida / H5GG) stay out of automatic
+    # JIT, past automatic settings migrate off, multitask
+    # launch is preferred, and launch/exit diagnostics are
+    # recorded. Long keys / diagnostic literals are traces.
+    check('existing injection guest jit trace',
+          b'AppNextJITExplicitOn' in swiftui
+          and b'AppNextExistingInjection' in swiftui
+          and ('既存注入のため自動JITなし'.encode() in swiftui
+               or '既存注入のため自動JITなし'
+               .encode('utf-16-le') in swiftui)
+          and ('ゲスト起動記録'.encode() in swiftui
+               or 'ゲスト起動記録'.encode('utf-16-le') in swiftui)
+          and ('ゲスト終了確認（推定）'.encode() in swiftui
+               or 'ゲスト終了確認（推定）'
+               .encode('utf-16-le') in swiftui))
     check('NextJITServer display trace',
           'NextJITServer'.encode() in support
           and 'NextJITServer' in ja_store
