@@ -524,14 +524,18 @@ def patch_jit_launch_modal(text, fail):
 
 
 def patch_auto_guest_jit(text, fail):
-    # After the first successful enable, guests launch with JIT
-    # automatically (2026-12-13: 「１度JIT有効にしたら次から自動。
-    # 自動でJITで起動する。スプリクトも自動で配置」). Built-in
-    # guests (store / StikDebug, bundleIdOverride set) are excluded:
-    # JIT-attaching them is the self-attach black-screen path.
-    # The script needs no placement step here: runForGuest falls
-    # back to the bundled universal.js, and the coordinator copies
-    # it to Documents/shared storage automatically.
+    # Guests whose per-app 「JITで起動」 is ON (isJITNeeded in
+    # LCAppInfo.plist: explicit toggle ON, or shipped that way
+    # like Kernarium) launch with JIT automatically, with no
+    # script menu. A guest that was never turned ON -- notably
+    # a freshly installed IPA on first launch -- launches
+    # normally with no JIT menu (2026-12-19: 「初起動でJIT有効化
+    # オプションONにしてなくてもJITメニューでる」). The old
+    # global auto flag forced every unset guest into JIT launch
+    # (and wrote isJITNeeded=true back), which is exactly that
+    # menu; it no longer decides guest launches. Built-in
+    # guests (store / StikDebug, bundleIdOverride set) stay
+    # excluded from the diagnostic/write-back below.
     #
     # Explicit per-app OFF wins over every automatic path
     # (2026-12-17 video: YouTube's 「JITで起動」 was turned OFF
@@ -544,7 +548,7 @@ def patch_auto_guest_jit(text, fail):
     # back. Turning the toggle ON clears the explicit OFF.
     # A deep-link jit=true/false (forceJIT) still wins for that
     # one launch, without rewriting the saved setting.
-    if 'autoGuestJITEnabled' in text:
+    if 'AppNextJITExplicitOff' in text:
         fail('jit: LCAppModel.swift already patched')
     text = _replace(
         text,
@@ -573,14 +577,11 @@ def patch_auto_guest_jit(text, fail):
         "            (appInfo.info()[\"AppNextJITExplicitOff\"]"
         " as? Bool) ?? false\n"
         "        var appNextJITReason = appInfo.isJITNeeded\n"
-        "            ? \"明示ON\" : \"通常\"\n"
+        "            ? \"明示ON\"\n"
+        "            : \"通常（JITオプション未設定のためメニューなし）\"\n"
         "        if appNextJITExplicitOff && !appInfo.is32bit {\n"
         "            jitNeeded = false\n"
         "            appNextJITReason = \"明示OFF\"\n"
-        "        } else if bundleIdOverride == nil\n"
-        "            && AppNextJITCoordinator.autoGuestJITEnabled {\n"
-        "            if !jitNeeded { appNextJITReason = \"自動\" }\n"
-        "            jitNeeded = true\n"
         "        }\n"
         # 一度JITで起動したアプリは次回から自動でJIT起動
         # (2026-12-17)。従来の自動フラグは内蔵JITの成功時だけ
