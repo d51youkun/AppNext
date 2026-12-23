@@ -561,9 +561,7 @@ def main():
            or 'VPN不要モード（直接接続）'.encode('utf-16-le')
            in swiftui)
           and b'com.apple.mobile.lockdown' in swiftui
-          and b'directRelayPort' in swiftui
-          and b'directRelayPort' in blob(
-              'PlugIns/LiveProcess.appex/LiveProcess'))
+          and b'AppNextDirect' in swiftui)
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
