@@ -208,10 +208,26 @@ private func runAvailable(request: [String: Any],
             return ["ok": true]
         case "prepare", "enable":
             return try withPairingFile(request) { pairingURL in
+                // VPN不要モード（直接接続）: the host relay
+                // on 127.0.0.1 forwards to this device's
+                // RemotePairing daemon over Wi-Fi/hotspot,
+                // so point StikJIT at the relay instead of
+                // the default tunnel endpoint 10.7.0.1:49152.
+                let configuration: StikJIT.Configuration
+                if let relayPort = (request["directRelayPort"]
+                    as? NSNumber)?.uint16Value, relayPort > 0 {
+                    configuration = StikJIT.Configuration(
+                        deviceAddress: "127.0.0.1",
+                        rsdPort: relayPort,
+                        automaticallyDiscoverRSDPort: false)
+                } else {
+                    configuration = .default
+                }
                 if command == "prepare" {
                     let readiness = StikJIT.prepareDevice(
                         pairingFile: pairingURL,
-                        paths: ddiPaths()
+                        paths: ddiPaths(),
+                        configuration: configuration
                     ) { stage in
                         report(stage, sink: sink)
                     }
@@ -265,6 +281,7 @@ private func runAvailable(request: [String: Any],
                     targetPID: pid,
                     pairingFile: pairingURL,
                     ddiPaths: ddiPaths(),
+                    configuration: configuration,
                     script: script,
                     forceScript: forceScript,
                     preparationProgress: { stage in
