@@ -551,6 +551,19 @@ def main():
                or 'AppNextDNSプロファイルを書き出す'.encode('utf-16-le')
                in swiftui)
           and b'AppNextVPNView' in swiftui)
+    # 1.6.0: VPN-free direct mode (ldprobe technique,
+    # implemented from its public description). QueryType
+    # probe + 127.0.0.1 relay to RemotePairing, minimuxer
+    # remote-server binding and StikJIT Configuration
+    # override. Long Japanese literals / keys are traces.
+    check('vpn-free direct mode trace',
+          ('VPN不要モード（直接接続）'.encode() in swiftui
+           or 'VPN不要モード（直接接続）'.encode('utf-16-le')
+           in swiftui)
+          and b'com.apple.mobile.lockdown' in swiftui
+          and b'directRelayPort' in swiftui
+          and b'directRelayPort' in blob(
+              'PlugIns/LiveProcess.appex/LiveProcess'))
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
