@@ -1145,8 +1145,18 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
         }
     }
 
+    private var lastDirectRefreshAt = Date.distantPast
+
     func refreshPreflight() {
         startAppNextVPNServerIfNeeded()
+        // VPN不要モード（直接接続）の到達確認。結果は
+        // キャッシュされ、20秒に1回だけ背景で取り直す。
+        if Date().timeIntervalSince(lastDirectRefreshAt) > 20 {
+            lastDirectRefreshAt = Date()
+            AppNextDirect.shared.refreshInBackground { [weak self] in
+                self?.refreshPreflight()
+            }
+        }
         loadDiagnostic()
         debugged = Self.isDebugged
         var lines: [String] = []
@@ -1178,11 +1188,18 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             ? "✅ ゲスト起動時のJIT取得: AppNext内蔵JIT"
             : "⚠️ ゲスト起動時のJIT取得: 内蔵JIT以外が選択中です。"
               + "下のボタンで内蔵JITに切り替えられます")
+        lines.append(AppNextDirect.shared.statusLine)
         let tunnels = Self.tunnelInterfaces()
         if tunnels.isEmpty {
-            lines.append("⚠️ VPNトンネル: 検出できませんでした。"
-                         + "WireGuardでAppNextVPNをオンにするか、"
-                         + "LocalDevVPNをオンにしてください")
+            if AppNextDirect.shared.isReachableCached {
+                lines.append("VPNトンネル: なし"
+                             + "（VPN不要モードで接続します）")
+            } else {
+                lines.append("⚠️ VPNトンネル: 検出できませんでした。"
+                             + "Wi-Fiに接続してVPN不要モードを使うか、"
+                             + "WireGuardでAppNextVPNをオンにするか、"
+                             + "LocalDevVPNをオンにしてください")
+            }
         } else {
             let desc = tunnels.map { "\($0.name) \($0.ip)" }
                 .joined(separator: ", ")
@@ -1301,7 +1318,32 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             }
             request["pairingData"] = pairing.data
         }
-        Task { await launch(command: command, request: request) }
+        // VPN不要モード: when no tunnel is up, start the
+        // direct relay (127.0.0.1 -> device RemotePairing
+        // over the Wi-Fi/hotspot interface) and hand its
+        // port to the helper, which points StikJIT's
+        // Configuration at it. A live tunnel keeps the
+        // proven VPN path.
+        running = true
+        let useDirect = command != .reset
+            && Self.tunnelInterfaces().isEmpty
+        Task {
+            var request = request
+            if useDirect {
+                let port = await Task.detached(
+                    priority: .userInitiated) {
+                    AppNextDirect.shared.ensureRelay()
+                }.value
+                if let port {
+                    request["directRelayPort"] =
+                        NSNumber(value: port)
+                    appendDiagnostic(
+                        "VPN不要モード（直接接続）でJIT接続"
+                        + "（中継127.0.0.1:\(port)）")
+                }
+            }
+            await launch(command: command, request: request)
+        }
     }
 
     private func launch(command: AppNextJITCommand,
@@ -1653,6 +1695,21 @@ struct AppNextVPNBoxView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("AppNextVPN＋AppNextDNS（AdGuard併用）")
                 .font(.headline)
+            Text(AppNextDirect.shared.statusLine)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Wi-Fiに接続している間は、VPN不要モード"
+                 + "（直接接続）でAppNextVPNをオフにしても"
+                 + "リフレッシュ／インストール／JITを試せます。"
+                 + "この間はAdGuardのローカルVPNとも"
+                 + "競合しません。モバイルデータだけ・"
+                 + "機内モードでは使えないので、その場合は"
+                 + "下のAppNextVPNを使ってください。"
+                 + "内蔵AppNextStore側のリフレッシュは"
+                 + "まだVPN経路です。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("LocalDevVPNがApp Storeから消えた代替です。"
                  + "①下のボタンでAppNextVPN.confを書き出す "
                  + "②無料のWireGuardアプリで読み込む"
