@@ -1243,10 +1243,71 @@ final class AppNextSignEngine: ObservableObject {
             if case .success(true) = ready { return }
         }
         let pairing = try pairingFileContents()
+
+        // VPN不要モード（直接接続）: with no tunnel up and
+        // Wi-Fi/hotspot present, point minimuxer at the
+        // host relay (127.0.0.1 -> device RemotePairing
+        // over the direct socket) in remote-server mode.
+        // A live tunnel keeps the proven VPN path below.
+        if AppNextJITCoordinator.tunnelInterfaces().isEmpty {
+            let relayPort = await Task.detached(
+                priority: .userInitiated) {
+                AppNextDirect.shared.ensureRelay()
+            }.value
+            if let relayPort {
+                do {
+                    Minimuxer.shared.set(MinimuxerParams(
+                        backend: .idevice,
+                        remotePairingPort: relayPort))
+                    await Minimuxer.shared.core
+                        .bindConnectionConfig(
+                            ConnectionConfigBinding(
+                                setTunnelIfaceIp: { _ in },
+                                setTunnelPeerIp: { _ in },
+                                setTunnelPeerSubnetMask: { _ in },
+                                setTunnelPeerReachable: { _ in },
+                                setTunnelIfaceSubnetMask: { _ in },
+                                getRemoteServerIp: { "127.0.0.1" },
+                                setRemoteReachable: { _ in },
+                                getOverrideTunnelPeerIp: { "" },
+                                setOverrideTunnelPeerReachable: { _ in },
+                                getConnectionMode: { .remoteServer },
+                                resolveServicePort: { servicePort in
+                                    ServicePort(
+                                        protocolType:
+                                            servicePort.protocolType,
+                                        port: relayPort)
+                                }))
+                    try await Minimuxer.shared.core.start(
+                        pairingFile: pairing,
+                        mountPath: documentsURL.path)
+                    minimuxerStarted = true
+                    let ready = await Minimuxer.shared.core
+                        .isReady(withNetworkCheck: false)
+                    if case .success(true) = ready {
+                        log("端末接続OK（VPN不要モード・直接接続、"
+                            + "中継127.0.0.1:\(relayPort)）")
+                        return
+                    }
+                    log("VPN不要モードで端末接続できませんでした。"
+                        + "AppNextVPN経路へ切り替えます")
+                    try? await Minimuxer.shared.core.stop()
+                    minimuxerStarted = false
+                } catch {
+                    log("VPN不要モード開始失敗: "
+                        + "\(error.localizedDescription)。"
+                        + "AppNextVPN経路へ切り替えます")
+                    try? await Minimuxer.shared.core.stop()
+                    minimuxerStarted = false
+                }
+            }
+        }
+
         // AppNextVPN (WireGuard loopback) answering server, so
         // install/refresh also works without LocalDevVPN.
         AppNextJITCoordinator.shared.startAppNextVPNServerIfNeeded()
-        Minimuxer.shared.set(MinimuxerParams(backend: .idevice))
+        Minimuxer.shared.set(MinimuxerParams(
+            backend: .idevice, remotePairingPort: 49152))
         await Minimuxer.shared.core.bindConnectionConfig(ConnectionConfigBinding(
             setTunnelIfaceIp: { _ in },
             setTunnelPeerIp: { _ in },
@@ -1269,7 +1330,7 @@ final class AppNextSignEngine: ObservableObject {
         case .success(true):
             log("端末接続OK（AppNextVPN／LocalDevVPN）")
         case .success(false), .failure:
-            throw AppNextSignError.message("端末に接続できません。WireGuardでAppNextVPNをオンにするかLocalDevVPNをオンにして、Wi-Fiに接続してください")
+            throw AppNextSignError.message("端末に接続できません。Wi-Fiに接続してVPN不要モードを使うか、WireGuardでAppNextVPNをオンにするかLocalDevVPNをオンにしてください")
         }
     }
 
