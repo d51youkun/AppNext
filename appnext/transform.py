@@ -1721,6 +1721,55 @@ def step_extras(tree, hostsign_dir):
         'AppNextVPN settings-bottom + store wizard entry')
 
 
+def step_container_names(tree):
+    """1.6.1: コンテナフォルダ名をアプリ名と同じにする。
+
+    既存 UUID フォルダは起動時（アプリ一覧読込前）に
+    AppNextContainerNames.migrateIfNeeded() がアプリ表示名へ
+    改名し参照を追随させる。新規コンテナも UUID でなく
+    アプリ名（重複は「名前 2」…）で作る。
+    """
+    app_main = os.path.join(tree, 'LiveContainerSwiftUI', 'App',
+                            'LiveContainerSwiftUIApp.swift')
+    replace_in_file(app_main, [
+        ("""    init() {
+        let fm = FileManager()
+        var tempApps: [LCAppModel] = []""",
+         """    init() {
+        // AppNext 1.6.1: UUID名コンテナをアプリ名へ改名
+        // （アプリ一覧の読込前に参照ごと移行）。
+        AppNextContainerNames.migrateIfNeeded()
+        let fm = FileManager()
+        var tempApps: [LCAppModel] = []""", 1),
+    ], 'container name migration hook')
+
+    model = os.path.join(tree, 'LiveContainerSwiftUI', 'Models',
+                         'LCAppModel.swift')
+    replace_in_file(model, [
+        ('            let newName = NSUUID().uuidString',
+         '            let newName = AppNextContainerNames'
+         '.newFolderName(appName: appInfo.displayName(), '
+         'isShared: uiIsShared)', 1),
+    ], 'new container folder name (runApp)')
+
+    settings = os.path.join(
+        tree, 'LiveContainerSwiftUI', 'Views', 'AppList',
+        'AppSettings', 'LCAppSettingsView.swift')
+    replace_in_file(settings, [
+        ("""    func createFolder() async {
+        let newName = NSUUID().uuidString
+        guard let displayName = await renameFolderInput.open(initVal: newName), displayName != "" else {
+            return
+        }""",
+         """    func createFolder() async {
+        guard let displayName = await renameFolderInput.open(initVal: appInfo.displayName()), displayName != "" else {
+            return
+        }
+        let newName = AppNextContainerNames.newFolderName(appName: displayName, isShared: model.uiIsShared)""", 1),
+    ], 'new container folder name (settings)')
+    log('  container names: migration + app-name folders installed')
+
+
 def step_source_fix(tree):
     """1.5.2: アップデートタブにソースが出ない問題の修正。
 
@@ -1921,6 +1970,7 @@ def main():
              fail, log)
     step_notification(args.tree, args.hostsign)
     step_extras(args.tree, args.hostsign)
+    step_container_names(args.tree)
     step_source_fix(args.tree)
     step_widget(args.tree, args.hostsign)
     step_siriguard(args.tree, args.hostsign)
