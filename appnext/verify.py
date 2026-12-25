@@ -562,6 +562,19 @@ def main():
            in swiftui)
           and b'com.apple.mobile.lockdown' in swiftui
           and b'AppNextDirect' in swiftui)
+    # 1.6.1: container folders named after the app +
+    # ProfileInstall retry with route switching.
+    check('container app-name folder trace',
+          b'AppNextContainerNames' in swiftui
+          and ('コンテナ改名'.encode() in swiftui
+               or 'コンテナ改名'.encode('utf-16-le') in swiftui))
+    check('profileinstall retry trace',
+          ('経路を切り替えて再試行します'.encode() in swiftui
+           or '経路を切り替えて再試行します'.encode('utf-16-le')
+           in swiftui)
+          and ('プロファイルの配置で失敗しました'.encode() in swiftui
+               or 'プロファイルの配置で失敗しました'.encode('utf-16-le')
+               in swiftui))
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
