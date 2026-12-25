@@ -99,6 +99,8 @@ final class AppNextSignEngine: ObservableObject {
     private var certificate: ALTCertificate?
     private var twoFactorContinuation: ((String?) -> Void)?
     private var minimuxerStarted = false
+    /// 現在の端末接続経路（"直接接続" / "AppNextVPN"）。
+    private var minimuxerRoute: String?
 
     private let keychainService = "com.kdt.livecontainer.appnextsign"
     private let anisetteServer = "https://new.ani.sidestore.io"
@@ -323,6 +325,10 @@ final class AppNextSignEngine: ObservableObject {
             || lower.contains("unparseable format")
             || lower.contains("<html") {
             return "Appleのサインインサーバーが応答を返しませんでした（503）。少し待ってから、AppNextStoreでもう一度だけサインインを試してください"
+        }
+        if lower.contains("profileinstall")
+            || lower.contains("install status is not an unsigned integer") {
+            return "プロファイルの配置で端末の応答を読み取れませんでした（ProfileInstall）。Wi-Fiに接続するかAppNextVPNをオンにして、もう一度試してください。それでも直らない場合はペアリングファイルを配置し直してください"
         }
         if lower.contains("-1001") || lower.contains("timed out")
             || text.contains("タイムアウト") {
@@ -1237,10 +1243,18 @@ final class AppNextSignEngine: ObservableObject {
         throw AppNextSignError.message("ペアリングファイルが見つかりません。Documentsの「ペアリングファイル」フォルダに入れてください")
     }
 
-    private func ensureMinimuxer() async throws {
+    /// forceRoute: "直接接続" / "AppNextVPN" を指定すると
+    /// その経路で接続し直す（ProfileInstall再試行用）。
+    private func ensureMinimuxer(forceRoute: String? = nil) async throws {
         if minimuxerStarted {
-            let ready = await Minimuxer.shared.core.isReady(withNetworkCheck: false)
-            if case .success(true) = ready { return }
+            if let forceRoute, forceRoute != minimuxerRoute {
+                try? await Minimuxer.shared.core.stop()
+                minimuxerStarted = false
+                minimuxerRoute = nil
+            } else {
+                let ready = await Minimuxer.shared.core.isReady(withNetworkCheck: false)
+                if case .success(true) = ready { return }
+            }
         }
         let pairing = try pairingFileContents()
 
@@ -1249,7 +1263,8 @@ final class AppNextSignEngine: ObservableObject {
         // host relay (127.0.0.1 -> device RemotePairing
         // over the direct socket) in remote-server mode.
         // A live tunnel keeps the proven VPN path below.
-        if AppNextJITCoordinator.tunnelInterfaces().isEmpty {
+        if forceRoute != "AppNextVPN",
+           AppNextJITCoordinator.tunnelInterfaces().isEmpty {
             let relayPort = await Task.detached(
                 priority: .userInitiated) {
                 AppNextDirect.shared.ensureRelay()
@@ -1282,6 +1297,7 @@ final class AppNextSignEngine: ObservableObject {
                         pairingFile: pairing,
                         mountPath: documentsURL.path)
                     minimuxerStarted = true
+                    minimuxerRoute = "直接接続"
                     let ready = await Minimuxer.shared.core
                         .isReady(withNetworkCheck: false)
                     if case .success(true) = ready {
@@ -1293,14 +1309,27 @@ final class AppNextSignEngine: ObservableObject {
                         + "AppNextVPN経路へ切り替えます")
                     try? await Minimuxer.shared.core.stop()
                     minimuxerStarted = false
+                    minimuxerRoute = nil
+                    if forceRoute == "直接接続" {
+                        throw AppNextSignError.message(
+                            "直接接続で端末に接続できませんでした。Wi-Fiかテザリングに接続してください")
+                    }
                 } catch {
                     log("VPN不要モード開始失敗: "
                         + "\(error.localizedDescription)。"
                         + "AppNextVPN経路へ切り替えます")
                     try? await Minimuxer.shared.core.stop()
                     minimuxerStarted = false
+                    minimuxerRoute = nil
+                    if forceRoute == "直接接続" { throw error }
                 }
+            } else if forceRoute == "直接接続" {
+                throw AppNextSignError.message(
+                    "直接接続できませんでした。Wi-Fiかテザリングに接続してください")
             }
+        } else if forceRoute == "直接接続" {
+            throw AppNextSignError.message(
+                "VPNトンネルが上がっているため直接接続は使えません")
         }
 
         // AppNextVPN (WireGuard loopback) answering server, so
@@ -1325,6 +1354,7 @@ final class AppNextSignEngine: ObservableObject {
             mountPath: documentsURL.path
         )
         minimuxerStarted = true
+        minimuxerRoute = "AppNextVPN"
         let ready = await Minimuxer.shared.core.isReady(withNetworkCheck: false)
         switch ready {
         case .success(true):
@@ -1714,14 +1744,56 @@ final class AppNextSignEngine: ObservableObject {
                                   profileExpiration: Date?) async throws {
         setProgress(0.65, "インストール用に梱包中")
         let signedIPA = try FileManager.default.zipAppBundle(at: info.appURL)
-        try await ensureMinimuxer()
-        setProgress(0.8, "端末へ送信中（AppNextVPN／LocalDevVPN）")
-        log("端末へ送信中…（AppNextVPN／LocalDevVPN）")
         let bytes = try Data(contentsOf: signedIPA, options: .mappedIfSafe)
-        try await Minimuxer.shared.core.sendIpaAfc(bundleId: installedBundleID, ipaBytes: bytes)
-        setProgress(0.92, "インストール中")
-        log("インストール中…")
-        try await Minimuxer.shared.core.installIpa(bundleId: installedBundleID)
+        // 1.6.1: ProfileInstall系エラー（プロファイル配置の
+        // 応答パース失敗）は、同経路で1回、次に経路を切り替えて
+        // （直接接続⇔AppNextVPN）再試行する。
+        var attempt = 0
+        var forceRoute: String? = nil
+        while true {
+            attempt += 1
+            do {
+                try await ensureMinimuxer(forceRoute: forceRoute)
+                let route = minimuxerRoute ?? "不明"
+                setProgress(0.8, "端末へ送信中（\(route)）")
+                log("端末へ送信中…（\(route)）")
+                try await Minimuxer.shared.core.sendIpaAfc(
+                    bundleId: installedBundleID, ipaBytes: bytes)
+                setProgress(0.92, "インストール中")
+                log("インストール中…（\(route)）")
+                try await Minimuxer.shared.core.installIpa(
+                    bundleId: installedBundleID)
+                break
+            } catch {
+                let route = minimuxerRoute ?? forceRoute ?? "不明"
+                let text = error.localizedDescription
+                log("インストール失敗（\(route)・\(attempt)回目）: \(text)")
+                let lower = text.lowercased()
+                let isProfileInstall = lower.contains("profileinstall")
+                    || lower.contains(
+                        "install status is not an unsigned integer")
+                    || lower.contains("unexpectedresponse")
+                guard isProfileInstall, attempt < 3 else {
+                    if isProfileInstall || attempt >= 3 {
+                        throw AppNextSignError.message(
+                            "プロファイルの配置で失敗しました（ProfileInstall）。Wi-Fiに接続するかAppNextVPNをオンにして、もう一度試してください。それでも直らない場合はペアリングファイルを配置し直してください（原文: \(text)）")
+                    }
+                    throw error
+                }
+                try? await Minimuxer.shared.core.stop()
+                minimuxerStarted = false
+                minimuxerRoute = nil
+                if attempt == 1 {
+                    // まず同経路でもう1回。
+                    forceRoute = route == "不明" ? nil : route
+                    log("同じ経路（\(route)）で再試行します")
+                } else {
+                    forceRoute = route == "直接接続"
+                        ? "AppNextVPN" : "直接接続"
+                    log("経路を切り替えて再試行します（\(forceRoute!)）")
+                }
+            }
+        }
         setProgress(1.0, "インストール完了")
         log("インストール完了: \(info.name) (\(installedBundleID))")
         upsertManaged(AppNextManagedApp(
