@@ -782,6 +782,16 @@ def main():
           'サインインに失敗しました（-20970）'.encode('utf-8') in support
           or 'サインインに失敗しました（-20970）'.encode('utf-16-le')
           in support)
+    # 1.6.4: NSURLProtocol interception with the complete
+    # Xcode identity, modernised client-info and the
+    # diagnostic log in the store process.
+    for needle in (b'AppNextGrandSlamProtocol',
+                   b'AppNextGrandSlam.log',
+                   b'com.apple.dt.Xcode',
+                   b'com.apple.gs.xcode.auth',
+                   b'MacBookPro17,1'):
+        check(f'grandslam 1.6.4 trace {needle.decode()}',
+              needle in support)
     # Rollback seed trace (back to working 1.4.4 defaults).
     check('rollback seed trace',
           b'AppNextRollbackSeed' in swiftui
