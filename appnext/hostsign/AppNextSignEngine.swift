@@ -1498,6 +1498,234 @@ final class AppNextSignEngine: ObservableObject {
         log("すべて更新が終わりました")
     }
 
+    // MARK: - ProfileInstall repair (1.6.2)
+    //
+    // The builtin store refresh fails with
+    //   ProfileInstall: Failed to install profile, error:
+    //   (UnexpectedResponse("install Status is not an unsigned
+    //   integer"))
+    // That string comes from the idevice misagent client: the
+    // device answered with a *negative* Status integer, i.e.
+    // misagent rejected the provisioning profile itself (the
+    // parser only accepts unsigned). Upstream reports of the
+    // same error (SideStore #1739/#1774, Impactor #311) are
+    // fixed by signing out and back in, which drops the cached
+    // profile/certificate and fetches fresh ones. This repair
+    // does the equivalent from the host without a sign-out:
+    // fetch a fresh profile for every registered App ID from
+    // the portal and install it (remove + retry on rejection,
+    // route switch direct <-> AppNextVPN, and as a last resort
+    // create a new certificate -- never revoke -- seed it to
+    // the store, and retry). The store's own refresh then has
+    // fresh profiles to work with, and the expiry extends as
+    // soon as a profile lands.
+
+    static func isProfileInstallError(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("profileinstall")
+            || lower.contains(
+                "install status is not an unsigned integer")
+            || lower.contains("unexpectedresponse")
+    }
+
+    /// UUID inside a .mobileprovision (CMS-wrapped plist), read
+    /// from the raw bytes so no AltSign API shape is assumed.
+    private func profileUUID(from data: Data) -> String? {
+        guard let text = String(data: data, encoding: .isoLatin1),
+              let keyRange = text.range(of: "<key>UUID</key>")
+        else { return nil }
+        let rest = text[keyRange.upperBound...]
+        guard let open = rest.range(of: "<string>"),
+              let close = rest.range(of: "</string>",
+                                     range: open.upperBound..<rest.endIndex)
+        else { return nil }
+        let uuid = String(rest[open.upperBound..<close.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return uuid.isEmpty ? nil : uuid
+    }
+
+    /// Install one profile; on rejection remove the same-UUID
+    /// profile first and retry once (stale duplicate profile is
+    /// one of the rejection causes). Returns true on success.
+    private func installProfileWithRepair(
+        _ profile: ALTProvisioningProfile, label: String
+    ) async -> Bool {
+        let route = minimuxerRoute ?? "不明"
+        do {
+            try await Minimuxer.shared.core
+                .installProvisioningProfile(profile: profile.data)
+            log("プロファイル配置OK: \(label)（\(route)）期限 "
+                + Self.dateFormatter.string(
+                    from: profile.expirationDate))
+            return true
+        } catch {
+            let text = error.localizedDescription
+            log("プロファイル配置失敗: \(label)（\(route)）: \(text)")
+            guard Self.isProfileInstallError(text),
+                  let uuid = profileUUID(from: profile.data)
+            else { return false }
+            log("古いプロファイルを削除して再配置します: \(label)")
+            try? await Minimuxer.shared.core
+                .removeProvisioningProfile(id: uuid)
+            do {
+                try await Minimuxer.shared.core
+                    .installProvisioningProfile(profile: profile.data)
+                log("プロファイル再配置OK: \(label)（\(route)）期限 "
+                    + Self.dateFormatter.string(
+                        from: profile.expirationDate))
+                return true
+            } catch {
+                log("プロファイル再配置も失敗: \(label): "
+                    + error.localizedDescription)
+                return false
+            }
+        }
+    }
+
+    private func fetchAllAppIDs(team: ALTTeam,
+                                session: ALTAppleAPISession)
+        async throws -> [ALTAppID] {
+        try await withCheckedThrowingContinuation { continuation in
+            ALTAppleAPI.shared.fetchAppIDs(for: team, session: session) {
+                appIDs, error in
+                if let appIDs {
+                    continuation.resume(returning: appIDs)
+                } else {
+                    continuation.resume(throwing: error
+                        ?? AppNextSignError.message(
+                            "App ID一覧の取得に失敗しました"))
+                }
+            }
+        }
+    }
+
+    func repairRefreshProfiles() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            setProgress(0.05, "リフレッシュ修復中")
+            log("リフレッシュ修復を開始します（ProfileInstall対策）")
+            syncSideStoreCertificate()
+            try await ensureSideStoreSession()
+            guard let team, let session else {
+                throw AppNextSignError.message(
+                    "AppNextStoreでApple IDにログインしてください")
+            }
+            // Same as a fresh sign-in for the certificate: reuse
+            // it while the portal lists it, create one only when
+            // it is gone. Nothing is revoked.
+            try await ensureCertificate()
+            try await ensureDeviceRegistered(team: team,
+                                             session: session)
+            let appIDs = try await fetchAllAppIDs(team: team,
+                                                  session: session)
+            log("登録済みApp ID \(appIDs.count)件のプロファイルを"
+                + "新しく取得して配置します")
+            guard !appIDs.isEmpty else {
+                throw AppNextSignError.message(
+                    "登録済みApp IDがありません")
+            }
+
+            var failed: [ALTAppID] = []
+            try await ensureMinimuxer()
+            for (index, appID) in appIDs.enumerated() {
+                setProgress(0.1 + 0.6 * Double(index)
+                                / Double(appIDs.count),
+                            "プロファイル配置中: "
+                                + appID.bundleIdentifier)
+                let profile = try await fetchProfile(
+                    appID: appID, team: team, session: session)
+                if !(await installProfileWithRepair(
+                        profile, label: appID.bundleIdentifier)) {
+                    failed.append(appID)
+                }
+            }
+
+            if !failed.isEmpty {
+                // Switch route (direct <-> AppNextVPN) and retry
+                // only the ones that were rejected.
+                let route = minimuxerRoute ?? "不明"
+                let other = route == "直接接続"
+                    ? "AppNextVPN" : "直接接続"
+                log("経路を切り替えて再試行します（\(other)）")
+                try? await Minimuxer.shared.core.stop()
+                minimuxerStarted = false
+                minimuxerRoute = nil
+                do {
+                    try await ensureMinimuxer(forceRoute: other)
+                    var stillFailed: [ALTAppID] = []
+                    for appID in failed {
+                        let profile = try await fetchProfile(
+                            appID: appID, team: team, session: session)
+                        if !(await installProfileWithRepair(
+                                profile,
+                                label: appID.bundleIdentifier)) {
+                            stillFailed.append(appID)
+                        }
+                    }
+                    failed = stillFailed
+                } catch {
+                    log("経路切替に失敗しました: "
+                        + error.localizedDescription)
+                }
+            }
+
+            if !failed.isEmpty {
+                // Last resort, mirroring the upstream sign-out /
+                // sign-in fix: create a new certificate (never
+                // revoke the old one), seed it to the store, and
+                // retry with profiles fetched after that.
+                log("証明書を作り直して再試行します"
+                    + "（古い証明書は失効しません）")
+                do {
+                    let created = try await addCertificate(
+                        team: team, session: session)
+                    let completed = try await completeCertificateData(
+                        created, team: team, session: session)
+                    try storeCertificate(completed)
+                    var stillFailed: [ALTAppID] = []
+                    for appID in failed {
+                        let profile = try await fetchProfile(
+                            appID: appID, team: team, session: session)
+                        if !(await installProfileWithRepair(
+                                profile,
+                                label: appID.bundleIdentifier)) {
+                            stillFailed.append(appID)
+                        }
+                    }
+                    failed = stillFailed
+                } catch {
+                    log("証明書の作り直しに失敗しました: "
+                        + error.localizedDescription)
+                }
+            }
+
+            setProgress(1.0, "リフレッシュ修復完了")
+            if failed.isEmpty {
+                log("リフレッシュ修復完了: 全\(appIDs.count)件の"
+                    + "プロファイルを配置しました。"
+                    + "AppNextStoreのマイアプリで有効期限が"
+                    + "延びているか確認してください")
+            } else {
+                log("リフレッシュ修復: \(appIDs.count - failed.count)"
+                    + "/\(appIDs.count)件配置、"
+                    + "\(failed.count)件失敗（"
+                    + failed.map(\.bundleIdentifier)
+                        .joined(separator: ", ")
+                    + "）。直らない場合はAppNextStoreで一度"
+                    + "サインアウトして、もう一度ログインして"
+                    + "からすべて更新を試してください")
+            }
+        } catch {
+            setProgress(0, "")
+            invalidateSessionIfAuthFailure(error)
+            log("リフレッシュ修復に失敗: "
+                + Self.friendlyAuthError(error))
+            promptCertImportIfNeeded(error)
+        }
+    }
+
     private struct AppBundleInfo {
         var appURL: URL
         var name: String
@@ -1561,7 +1789,8 @@ final class AppNextSignEngine: ObservableObject {
                            certificate: pair.certificate, profiles: profiles)
             try await installSignedApp(info: info, installedBundleID: info.bundleID,
                                        cachedName: cachedName, source: "imported",
-                                       profileExpiration: pair.profile.expirationDate)
+                                       profileExpiration: pair.profile.expirationDate,
+                                       profiles: profiles)
             return
         }
 
@@ -1603,7 +1832,8 @@ final class AppNextSignEngine: ObservableObject {
         try await sign(appURL: info.appURL, team: team, certificate: certificate, profiles: profiles)
         try await installSignedApp(info: info, installedBundleID: info.bundleID + suffix,
                                    cachedName: cachedName, source: "appleID",
-                                   profileExpiration: mainProfile?.expirationDate)
+                                   profileExpiration: mainProfile?.expirationDate,
+                                   profiles: profiles)
     }
 
     private func warnIfGroupMismatch(profile: ALTProvisioningProfile, bundleID: String) {
@@ -1741,7 +1971,9 @@ final class AppNextSignEngine: ObservableObject {
 
     private func installSignedApp(info: AppBundleInfo, installedBundleID: String,
                                   cachedName: String, source: String,
-                                  profileExpiration: Date?) async throws {
+                                  profileExpiration: Date?,
+                                  profiles: [ALTProvisioningProfile] = [])
+        async throws {
         setProgress(0.65, "インストール用に梱包中")
         let signedIPA = try FileManager.default.zipAppBundle(at: info.appURL)
         let bytes = try Data(contentsOf: signedIPA, options: .mappedIfSafe)
@@ -1755,6 +1987,18 @@ final class AppNextSignEngine: ObservableObject {
             do {
                 try await ensureMinimuxer(forceRoute: forceRoute)
                 let route = minimuxerRoute ?? "不明"
+                // 1.6.2: install the fresh profiles first (with
+                // remove + retry on rejection) so a stale
+                // duplicate profile cannot fail installIpa with
+                // ProfileInstall. Failure here is logged and the
+                // install still proceeds; installd embeds the
+                // profile from the IPA either way.
+                if attempt == 1 {
+                    for profile in profiles {
+                        _ = await installProfileWithRepair(
+                            profile, label: profile.bundleIdentifier)
+                    }
+                }
                 setProgress(0.8, "端末へ送信中（\(route)）")
                 log("端末へ送信中…（\(route)）")
                 try await Minimuxer.shared.core.sendIpaAfc(
@@ -1768,15 +2012,12 @@ final class AppNextSignEngine: ObservableObject {
                 let route = minimuxerRoute ?? forceRoute ?? "不明"
                 let text = error.localizedDescription
                 log("インストール失敗（\(route)・\(attempt)回目）: \(text)")
-                let lower = text.lowercased()
-                let isProfileInstall = lower.contains("profileinstall")
-                    || lower.contains(
-                        "install status is not an unsigned integer")
-                    || lower.contains("unexpectedresponse")
+                let isProfileInstall =
+                    Self.isProfileInstallError(text)
                 guard isProfileInstall, attempt < 3 else {
-                    if isProfileInstall || attempt >= 3 {
+                    if isProfileInstall {
                         throw AppNextSignError.message(
-                            "プロファイルの配置で失敗しました（ProfileInstall）。Wi-Fiに接続するかAppNextVPNをオンにして、もう一度試してください。それでも直らない場合はペアリングファイルを配置し直してください（原文: \(text)）")
+                            "プロファイルの配置で失敗しました（ProfileInstall）。下の「リフレッシュ修復」を実行するか、AppNextStoreで一度サインアウトして、もう一度ログインしてから試してください（原文: \(text)）")
                     }
                     throw error
                 }
