@@ -64,6 +64,94 @@ enum AppNextSignError: LocalizedError {
     }
 }
 
+/// AppNext 1.6.3: GrandSlam client-identity headers.
+///
+/// Since 2026-12-25 Apple's GrandSlam endpoint rejects the SRP
+/// init request with -20970 before the password is checked,
+/// unless the request names the client app
+/// (X-Apple-Client-App-Name / X-Apple-I-Client-Bundle-Id, plus
+/// capp in the cpd payload; verified upstream in
+/// SideStore/SideSign#15 and isideload). AltSign does not send
+/// them yet, so inject at the URLSession layer in the host
+/// process too. Only gsa.apple.com requests are touched.
+enum AppNextGrandSlam {
+    static func identityRequest(_ request: URLRequest) -> URLRequest {
+        guard request.url?.host?.lowercased() == "gsa.apple.com"
+        else { return request }
+        var mutable = request
+        if mutable.value(forHTTPHeaderField: "X-Apple-Client-App-Name") == nil {
+            mutable.setValue("SideStore",
+                             forHTTPHeaderField: "X-Apple-Client-App-Name")
+        }
+        if mutable.value(forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id") == nil {
+            mutable.setValue("com.SideStore.SideStore",
+                             forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id")
+        }
+        if let clientInfo = mutable.value(forHTTPHeaderField: "X-MMe-Client-Info"),
+           clientInfo.contains("<macOS;") {
+            mutable.setValue(
+                clientInfo.replacingOccurrences(of: "<macOS;",
+                                                with: "<Mac OS X;"),
+                forHTTPHeaderField: "X-MMe-Client-Info")
+        }
+        if let body = mutable.httpBody, !body.isEmpty,
+           var plist = (try? PropertyListSerialization.propertyList(
+               from: body, options: [], format: nil)) as? [String: Any],
+           var req = plist["Request"] as? [String: Any],
+           var cpd = req["cpd"] as? [String: Any],
+           cpd["capp"] == nil {
+            cpd["capp"] = "SideStore"
+            req["cpd"] = cpd
+            plist["Request"] = req
+            if let rewritten = try? PropertyListSerialization.data(
+                fromPropertyList: plist, format: .xml, options: 0) {
+                mutable.httpBody = rewritten
+                mutable.setValue("\(rewritten.count)",
+                                 forHTTPHeaderField: "Content-Length")
+            }
+        }
+        return mutable
+    }
+
+    private static var installed = false
+
+    static func installIdentityHook() {
+        guard !installed else { return }
+        installed = true
+        let pairs: [(Selector, Selector)] = [
+            (#selector(URLSession.dataTask(with:completionHandler:)),
+             #selector(URLSession.appnext_dataTask(with:completionHandler:))),
+            (#selector(URLSession.dataTask(with:)),
+             #selector(URLSession.appnext_dataTask(with:))),
+        ]
+        for (original, swizzled) in pairs {
+            guard let originalMethod = class_getInstanceMethod(
+                    URLSession.self, original),
+                  let swizzledMethod = class_getInstanceMethod(
+                    URLSession.self, swizzled) else { continue }
+            method_exchangeImplementations(originalMethod, swizzledMethod)
+        }
+    }
+}
+
+extension URLSession {
+    @objc(appnext_dataTaskWithRequest:completionHandler:)
+    func appnext_dataTask(
+        with request: URLRequest,
+        completionHandler: @escaping (Data?, URLResponse?, Error?) -> Void
+    ) -> URLSessionDataTask {
+        return appnext_dataTask(
+            with: AppNextGrandSlam.identityRequest(request),
+            completionHandler: completionHandler)
+    }
+
+    @objc(appnext_dataTaskWithRequest:)
+    func appnext_dataTask(with request: URLRequest) -> URLSessionDataTask {
+        return appnext_dataTask(
+            with: AppNextGrandSlam.identityRequest(request))
+    }
+}
+
 @MainActor
 final class AppNextSignEngine: ObservableObject {
     static let shared = AppNextSignEngine()
@@ -103,10 +191,17 @@ final class AppNextSignEngine: ObservableObject {
     private var minimuxerRoute: String?
 
     private let keychainService = "com.kdt.livecontainer.appnextsign"
-    private let anisetteServer = "https://new.ani.sidestore.io"
+    // Primary first; the public anisette servers are flaky
+    // (empty replies / timeouts), so fall through the list.
+    private let anisetteServers = [
+        "https://new.ani.sidestore.io",
+        "https://mac-ani.jkcoxson.com",
+        "https://ani.sidestore.io",
+    ]
     private let xcodeVersion = "26.0 (26A242)"
 
     private init() {
+        AppNextGrandSlam.installIdentityHook()
         loadManagedApps()
         // Load the stored certificate first so the SideStore sync in
         // refreshImportedDescription compares against it.
@@ -326,6 +421,12 @@ final class AppNextSignEngine: ObservableObject {
             || lower.contains("<html") {
             return "Appleのサインインサーバーが応答を返しませんでした（503）。少し待ってから、AppNextStoreでもう一度だけサインインを試してください"
         }
+        if lower.contains("-20970") {
+            return "サインインに失敗しました（-20970）。パスワードが違う場合もありますが、Apple側の確認で弾かれることもあります。少し待ってから、AppNextStoreでもう一度だけ試してください。繰り返し試さないでください（証明書はそのまま使われます）"
+        }
+        if lower.contains("-29004") {
+            return "Apple側の環境確認で弾かれました（-29004）。少し待ってから、AppNextStoreでもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）"
+        }
         if lower.contains("profileinstall")
             || lower.contains("install status is not an unsigned integer") {
             return "プロファイルの配置で端末の応答を読み取れませんでした（ProfileInstall）。Wi-Fiに接続するかAppNextVPNをオンにして、もう一度試してください。それでも直らない場合はペアリングファイルを配置し直してください"
@@ -415,15 +516,34 @@ final class AppNextSignEngine: ObservableObject {
     // MARK: - Anisette
 
     private func fetchAnisetteData() async throws -> ALTAnisetteData {
-        guard let url = URL(string: anisetteServer + "/") else {
-            throw AppNextSignError.message("anisetteサーバーURLが不正です")
+        var rawJSON: [String: Any]?
+        var lastFailure = ""
+        for server in anisetteServers {
+            guard let url = URL(string: server + "/") else { continue }
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            request.timeoutInterval = 15
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      http.statusCode == 200,
+                      let parsed = try JSONSerialization.jsonObject(
+                          with: data) as? [String: Any] else {
+                    lastFailure = "\(server): 応答が不正です"
+                    continue
+                }
+                rawJSON = parsed
+                if server != anisetteServers.first {
+                    log("anisetteサーバーを切り替えました: \(server)")
+                }
+                break
+            } catch {
+                lastFailure = "\(server): \(error.localizedDescription)"
+            }
         }
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let rawJSON = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AppNextSignError.message("anisetteデータを取得できませんでした")
+        guard let rawJSON else {
+            throw AppNextSignError.message(
+                "anisetteデータを取得できませんでした。少し待ってからもう一度試してください（\(lastFailure)）")
         }
         // The anisette server spells keys like "X-MMe-Client-Info"
         // (capital MMe) while "X-Mme-Device-Id" uses Mme, so match
@@ -453,7 +573,9 @@ final class AppNextSignEngine: ObservableObject {
             routingInfo: UInt64(try value("X-Apple-I-MD-RINFO")) ?? 0,
             deviceUniqueIdentifier: try value("X-Mme-Device-Id"),
             deviceSerialNumber: try value("X-Apple-I-SRL-NO"),
-            deviceDescription: try value("X-MMe-Client-Info"),
+            deviceDescription: try value("X-MMe-Client-Info")
+                .replacingOccurrences(of: "<macOS;",
+                                      with: "<Mac OS X;"),
             date: date,
             locale: Locale(identifier: (try? value("X-Apple-Locale")) ?? "ja_JP"),
             timeZone: TimeZone(identifier: (try? value("X-Apple-I-TimeZone")) ?? "Asia/Tokyo") ?? .current
