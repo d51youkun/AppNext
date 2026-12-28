@@ -34,6 +34,10 @@ on:
         description: Version override (empty = latest patch + 1)
         type: string
         default: ''
+      upstream_sha:
+        description: Upstream commit override (empty = upstream main)
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -57,9 +61,14 @@ jobs:
           FORCE: ${{ inputs.force }}
           EVENT_NAME: ${{ github.event_name }}
           VERSION_OVERRIDE: ${{ inputs.version }}
+          UPSTREAM_OVERRIDE: ${{ inputs.upstream_sha }}
         run: |
           set -euo pipefail
           upstream_sha=$(gh api repos/LiveContainer/LiveContainer/commits/main --jq .sha)
+          if [ -n "${UPSTREAM_OVERRIDE:-}" ]; then
+            upstream_sha="$UPSTREAM_OVERRIDE"
+            echo "upstream override: $upstream_sha"
+          fi
           state_sha=$(python3 -c "import json;print(json.load(open('.github/appnext-upstream-state.json'))['upstream_sha'])" 2>/dev/null || echo none)
           state_version=$(python3 -c "import json;print(json.load(open('.github/appnext-upstream-state.json')).get('appnext_version','0.0.0'))" 2>/dev/null || echo 0.0.0)
           echo "upstream main: $upstream_sha"
