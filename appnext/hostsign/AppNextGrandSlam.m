@@ -1,45 +1,247 @@
-// AppNext 1.6.3: GrandSlam client-identity headers.
+// AppNext 1.6.4: GrandSlam client-identity injection.
 //
 // Since 2026-12-25 Apple's GrandSlam endpoint
 // (gsa.apple.com/grandslam/GsService2) rejects the SRP init
 // request with -20970 ("Your account information was entered
 // incorrectly") before the password is even checked, unless
-// the request names the client app. Verified upstream
-// (SideStore/SideSign#15, isideload 476ca113 + d5c6e65d,
-// SideInstaller 2.7.1): sending X-Apple-Client-App-Name and
-// X-Apple-I-Client-Bundle-Id (plus capp in the cpd payload)
-// passes the gate and sign-in completes, 2FA included.
+// the request carries a recognised client identity.
 //
-// The builtin store is a prebuilt guest, so inject the
-// identity at the NSURLSession layer inside the store
-// process. Only gsa.apple.com requests are touched; every
-// other request passes through unchanged. The certificate
-// and stored login are never touched here.
+// 1.6.3 injected a minimal identity (SideStore name / bundle
+// id + capp=SideStore) from NSURLSession dataTaskWithRequest:
+// swizzles, but the device still got -20970. Two likely gaps:
+// SideSign sends via Swift concurrency session.data(for:),
+// which does not reliably pass through the public ObjC
+// dataTaskWithRequest: entry points, so the swizzle may
+// never see the SRP init; and the minimal identity may not
+// be enough. The complete identity verified upstream
+// (SideStore/SideSign#13, isideload 476ca113) is the Xcode
+// identity below, including X-Apple-App-Info, the Xcode
+// version, a serial number and capp=Xcode in the cpd
+// payload. The old anisette client-info label
+// (<MacBookPro13,3> <Mac OS X;10.12.6;16G29>) is also
+// reported to be refused by Apple's environment gate, so
+// GSA requests (only) are modernised to a current Mac /
+// akd label; the anisette provisioning seed values are not
+// changed.
+//
+// Interception is therefore an NSURLProtocol subclass that
+// only claims gsa.apple.com requests, so it sees the SRP
+// init regardless of which NSURLSession API created the
+// task. The legacy dataTask/uploadTask swizzles stay as a
+// second layer. Every other request passes through
+// unchanged; the certificate and stored login are never
+// touched here.
+//
+// Diagnostics: one request line and one response line per
+// GSA request go to NSLog and Documents/AppNextGrandSlam.log
+// (date, method, path, plist Request.o, capp presence,
+// client-info/UA modernisation, HTTP status, Status.ec,
+// transport error description). Passwords, tokens, Apple
+// IDs and one-time codes are never recorded.
 
-static NSURLRequest *SSGrandSlamIdentityRequest(NSURLRequest *request) {
+static NSString *const SSGrandSlamForwardedKey =
+    @"AppNextGrandSlamForwarded";
+static NSString *const SSGrandSlamAppliedKey =
+    @"AppNextGrandSlamIdentityApplied";
+static NSString *const SSGrandSlamModernClientInfo =
+    @"<MacBookPro17,1> <Mac OS X;26.2.2;25C56> "
+    @"<com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+static NSString *const SSGrandSlamModernUserAgent =
+    @"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
+static NSString *const SSGrandSlamDefaultSerial =
+    @"C02000000000";
+
+// MARK: - Diagnostic log (no secrets, ever)
+
+static NSObject *SSGrandSlamLogLock(void) {
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [[NSObject alloc] init]; });
+    return lock;
+}
+
+// Keep only log-safe characters so a stray value can never
+// inject extra lines or carry unexpected content.
+static NSString *SSGrandSlamLogToken(NSString *value,
+                                     NSUInteger maxLength) {
+    if (!value.length) return @"-";
+    NSMutableString *out = [NSMutableString string];
+    for (NSUInteger i = 0;
+         i < value.length && out.length < maxLength; i++) {
+        unichar c = [value characterAtIndex:i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '/') {
+            [out appendFormat:@"%C", c];
+        } else {
+            [out appendString:@"_"];
+        }
+    }
+    return out.length ? out : @"-";
+}
+
+static NSString *SSGrandSlamErrorToken(NSError *error) {
+    if (!error) return @"-";
+    NSString *description = error.localizedDescription ?: @"";
+    // A description embedding a URL could carry a query
+    // string; drop it rather than risk recording a token.
+    if ([description containsString:@"://"]) {
+        description = @"(url omitted)";
+    }
+    NSRange query = [description rangeOfString:@"?"];
+    if (query.location != NSNotFound) {
+        description =
+            [description substringToIndex:query.location];
+    }
+    NSMutableString *clean = [NSMutableString string];
+    for (NSUInteger i = 0;
+         i < description.length && clean.length < 160; i++) {
+        unichar c = [description characterAtIndex:i];
+        [clean appendFormat:@"%C",
+            (c < 0x20 || c == 0x7f) ? (unichar)' ' : c];
+    }
+    return [NSString stringWithFormat:@"%@:%ld %@",
+        SSGrandSlamLogToken(error.domain, 64),
+        (long)error.code, clean];
+}
+
+// Append one dated line to NSLog and, synchronously, to
+// Documents/AppNextGrandSlam.log. The file is cut back
+// (keeping the newest tail) once it passes 256 KB.
+static void SSGrandSlamLogLine(NSString *line) {
+    static NSDateFormatter *formatter;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        formatter = [[NSDateFormatter alloc] init];
+        formatter.locale =
+            [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        formatter.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss.SSSZZZZZ";
+    });
+    NSString *dated = [NSString stringWithFormat:@"%@ %@",
+        [formatter stringFromDate:NSDate.date], line];
+    NSLog(@"[AppNextGrandSlam] %@", dated);
+    @synchronized (SSGrandSlamLogLock()) {
+        NSArray<NSString *> *dirs =
+            NSSearchPathForDirectoriesInDomains(
+                NSDocumentDirectory, NSUserDomainMask, YES);
+        if (!dirs.count) return;
+        NSString *path = [dirs.firstObject
+            stringByAppendingPathComponent:
+                @"AppNextGrandSlam.log"];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        if (![fm fileExistsAtPath:path]) {
+            [fm createFileAtPath:path contents:nil
+                      attributes:nil];
+        }
+        NSFileHandle *handle =
+            [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!handle) return;
+        @try {
+            unsigned long long size = [handle seekToEndOfFile];
+            if (size > 256 * 1024) {
+                NSFileHandle *reader =
+                    [NSFileHandle fileHandleForReadingAtPath:path];
+                NSData *tail = nil;
+                if (reader) {
+                    [reader seekToFileOffset:size - 128 * 1024];
+                    tail = [reader readDataToEndOfFile];
+                    [reader closeFile];
+                }
+                // Align the kept tail to a line boundary.
+                const char *bytes = tail.bytes;
+                NSUInteger start = 0;
+                for (NSUInteger i = 0; i < tail.length; i++) {
+                    if (bytes[i] == '\n') { start = i + 1; break; }
+                }
+                if (start && start < tail.length) {
+                    tail = [tail subdataWithRange:
+                        NSMakeRange(start, tail.length - start)];
+                }
+                [handle truncateFileAtOffset:0];
+                if (tail.length) [handle writeData:tail];
+                [handle seekToEndOfFile];
+            }
+            [handle writeData:[[dated
+                stringByAppendingString:@"\n"]
+                dataUsingEncoding:NSUTF8StringEncoding]];
+            [handle synchronizeFile];
+        } @catch (NSException *exception) {
+            // Diagnostics must never break sign-in.
+        }
+        [handle closeFile];
+    }
+}
+
+// MARK: - Identity injection
+
+// A usable serial is a non-empty string other than "0"
+// (cpd sometimes carries an empty / zero placeholder).
+static NSString *SSGrandSlamValidSerial(id value) {
+    NSString *text = nil;
+    if ([value isKindOfClass:NSString.class]) {
+        text = [value stringByTrimmingCharactersInSet:
+            NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    } else if ([value isKindOfClass:NSNumber.class]) {
+        text = [(NSNumber *)value stringValue];
+    }
+    if (!text.length || [text isEqualToString:@"0"]) return nil;
+    return text;
+}
+
+// Drain an HTTPBodyStream into data so the cpd payload can
+// be rewritten. GSA bodies are small plists; a stream that
+// errors mid-read yields whatever was read (the original
+// stream is consumed either way).
+static NSData *SSGrandSlamDrainStream(NSInputStream *stream) {
+    if (!stream) return nil;
+    NSMutableData *data = [NSMutableData data];
+    if (stream.streamStatus == NSStreamStatusNotOpen) {
+        [stream open];
+    }
+    uint8_t buffer[8192];
+    NSInteger read = 0;
+    while ((read = [stream read:buffer
+                      maxLength:sizeof(buffer)]) > 0) {
+        [data appendBytes:buffer length:(NSUInteger)read];
+    }
+    [stream close];
+    if (read < 0 && !data.length) return nil;
+    return data;
+}
+
+static NSURLRequest *SSGrandSlamIdentityRequestInternal(
+        NSURLRequest *request, BOOL logRequest) {
     NSString *host = request.URL.host.lowercaseString;
     if (![host isEqualToString:@"gsa.apple.com"]) return request;
+    // Requests already injected (or forwarded by the
+    // protocol itself through the swizzled sharedSession
+    // entry point) must not log a second request line.
+    BOOL alreadyApplied =
+        [NSURLProtocol propertyForKey:SSGrandSlamAppliedKey
+                            inRequest:request] != nil ||
+        [NSURLProtocol propertyForKey:SSGrandSlamForwardedKey
+                            inRequest:request] != nil;
     NSMutableURLRequest *mutable = [request mutableCopy];
-    if (![mutable valueForHTTPHeaderField:@"X-Apple-Client-App-Name"]) {
-        [mutable setValue:@"SideStore"
-            forHTTPHeaderField:@"X-Apple-Client-App-Name"];
-    }
-    if (![mutable valueForHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"]) {
-        [mutable setValue:@"com.SideStore.SideStore"
-            forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];
-    }
-    // A "<macOS;" client-info label is refused at Apple's edge
-    // (503); the accepted spelling is "<Mac OS X;".
-    NSString *clientInfo =
-        [mutable valueForHTTPHeaderField:@"X-MMe-Client-Info"];
-    if ([clientInfo containsString:@"<macOS;"]) {
-        [mutable setValue:[clientInfo
-            stringByReplacingOccurrencesOfString:@"<macOS;"
-            withString:@"<Mac OS X;"]
-            forHTTPHeaderField:@"X-MMe-Client-Info"];
-    }
-    // capp inside the cpd payload names the app as well.
+
+    // Body: materialise a stream body so cpd can be edited.
     NSData *body = mutable.HTTPBody;
+    BOOL streamDrained = NO;
+    if (!body.length && mutable.HTTPBodyStream) {
+        NSData *drained =
+            SSGrandSlamDrainStream(mutable.HTTPBodyStream);
+        if (drained) {
+            mutable.HTTPBody = drained;
+            mutable.HTTPBodyStream = nil;
+            body = drained;
+            streamDrained = YES;
+        }
+    }
+
+    NSString *serial = SSGrandSlamValidSerial(
+        [mutable valueForHTTPHeaderField:@"X-Apple-I-SRL-NO"]);
+    NSString *operation = nil;
+    BOOL cappPresent = NO;
+    BOOL bodyRewritten = NO;
     if (body.length) {
         NSPropertyListFormat format = 0;
         id plist = [NSPropertyListSerialization
@@ -49,26 +251,251 @@ static NSURLRequest *SSGrandSlamIdentityRequest(NSURLRequest *request) {
         if ([plist isKindOfClass:NSMutableDictionary.class]) {
             NSMutableDictionary *req = plist[@"Request"];
             if ([req isKindOfClass:NSMutableDictionary.class]) {
+                id op = req[@"o"];
+                if ([op isKindOfClass:NSString.class]) {
+                    operation = op;
+                }
                 NSMutableDictionary *cpd = req[@"cpd"];
-                if ([cpd isKindOfClass:NSMutableDictionary.class] &&
-                    !cpd[@"capp"]) {
-                    cpd[@"capp"] = @"SideStore";
-                    NSData *rewritten = [NSPropertyListSerialization
-                        dataWithPropertyList:plist format:format
-                        options:0 error:nil];
-                    if (rewritten.length) {
-                        mutable.HTTPBody = rewritten;
-                        [mutable setValue:
-                            [NSString stringWithFormat:@"%lu",
-                                (unsigned long)rewritten.length]
-                            forHTTPHeaderField:@"Content-Length"];
-                    }
+                if (![cpd isKindOfClass:
+                        NSMutableDictionary.class]) {
+                    cpd = [NSMutableDictionary dictionary];
+                    req[@"cpd"] = cpd;
+                }
+                cappPresent =
+                    [cpd[@"capp"] isKindOfClass:NSString.class] &&
+                    [(NSString *)cpd[@"capp"] length] > 0;
+                NSString *cpdSerial =
+                    SSGrandSlamValidSerial(cpd[@"X-Apple-I-SRL-NO"]);
+                if (cpdSerial) serial = cpdSerial;
+                if (!serial) serial = SSGrandSlamDefaultSerial;
+                cpd[@"capp"] = @"Xcode";
+                cpd[@"cbid"] = @"com.apple.dt.Xcode";
+                cpd[@"X-Apple-I-SRL-NO"] = serial;
+                NSData *rewritten = [NSPropertyListSerialization
+                    dataWithPropertyList:plist format:format
+                    options:0 error:nil];
+                if (rewritten.length) {
+                    mutable.HTTPBody = rewritten;
+                    body = rewritten;
+                    bodyRewritten = YES;
+                    cappPresent = YES;
                 }
             }
         }
     }
+    if (!serial) serial = SSGrandSlamDefaultSerial;
+    if (bodyRewritten || streamDrained) {
+        [mutable setValue:[NSString stringWithFormat:@"%lu",
+                (unsigned long)mutable.HTTPBody.length]
+            forHTTPHeaderField:@"Content-Length"];
+    }
+
+    // Complete Xcode identity, always overwritten (a partial
+    // or stale identity is what 1.6.3 may have sent).
+    [mutable setValue:@"Xcode"
+        forHTTPHeaderField:@"X-Apple-Client-App-Name"];
+    [mutable setValue:@"com.apple.dt.Xcode"
+        forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];
+    [mutable setValue:@"com.apple.gs.xcode.auth"
+        forHTTPHeaderField:@"X-Apple-App-Info"];
+    [mutable setValue:@"27.0 (27A5218g)"
+        forHTTPHeaderField:@"X-Xcode-Version"];
+    [mutable setValue:serial
+        forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
+
+    // Modernise the anisette labels on GSA requests only;
+    // the provisioning seed values stay as they are.
+    BOOL modernized = NO;
+    NSString *clientInfo =
+        [mutable valueForHTTPHeaderField:@"X-MMe-Client-Info"];
+    if (![clientInfo isEqualToString:
+            SSGrandSlamModernClientInfo]) {
+        [mutable setValue:SSGrandSlamModernClientInfo
+            forHTTPHeaderField:@"X-MMe-Client-Info"];
+        modernized = YES;
+    }
+    NSString *userAgent =
+        [mutable valueForHTTPHeaderField:@"User-Agent"];
+    if (!userAgent.length ||
+        [userAgent containsString:@"akd/"] ||
+        [userAgent containsString:@"CFNetwork/811"]) {
+        if (![userAgent isEqualToString:
+                SSGrandSlamModernUserAgent]) {
+            [mutable setValue:SSGrandSlamModernUserAgent
+                forHTTPHeaderField:@"User-Agent"];
+            modernized = YES;
+        }
+    }
+
+    [NSURLProtocol setProperty:@YES
+                        forKey:SSGrandSlamAppliedKey
+                     inRequest:mutable];
+    if (logRequest && !alreadyApplied) {
+        SSGrandSlamLogLine([NSString stringWithFormat:
+            @"req method=%@ path=%@ o=%@ capp=%@ modernized=%@",
+            SSGrandSlamLogToken(mutable.HTTPMethod, 16),
+            SSGrandSlamLogToken(mutable.URL.path, 128),
+            SSGrandSlamLogToken(operation, 32),
+            cappPresent ? @"yes" : @"no",
+            modernized ? @"yes" : @"no"]);
+    }
     return mutable;
 }
+
+static NSURLRequest *SSGrandSlamIdentityRequest(
+        NSURLRequest *request) {
+    return SSGrandSlamIdentityRequestInternal(request, YES);
+}
+
+// Status.ec from a GrandSlam plist response, if present.
+static NSString *SSGrandSlamStatusErrorCode(NSData *data) {
+    if (!data.length) return nil;
+    id plist = [NSPropertyListSerialization
+        propertyListWithData:data options:0 format:nil
+        error:nil];
+    if (![plist isKindOfClass:NSDictionary.class]) return nil;
+    id status = [(NSDictionary *)plist objectForKey:@"Status"];
+    if (![status isKindOfClass:NSDictionary.class]) return nil;
+    id ec = [(NSDictionary *)status objectForKey:@"ec"];
+    if ([ec isKindOfClass:NSNumber.class]) {
+        return [(NSNumber *)ec stringValue];
+    }
+    if ([ec isKindOfClass:NSString.class]) return ec;
+    return nil;
+}
+
+// MARK: - NSURLProtocol interception
+
+@interface AppNextGrandSlamProtocol : NSURLProtocol
+@property (nonatomic, strong) NSURLSessionDataTask *forwardTask;
+@property (nonatomic, assign) BOOL stopped;
+@end
+
+@implementation AppNextGrandSlamProtocol
+
++ (BOOL)canInitWithRequest:(NSURLRequest *)request {
+    NSString *scheme = request.URL.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"https"] &&
+        ![scheme isEqualToString:@"http"]) {
+        return NO;
+    }
+    if (![request.URL.host.lowercaseString
+            isEqualToString:@"gsa.apple.com"]) {
+        return NO;
+    }
+    // Requests this protocol forwards itself are tagged so
+    // they are not intercepted again.
+    return [NSURLProtocol propertyForKey:SSGrandSlamForwardedKey
+                               inRequest:request] == nil;
+}
+
++ (NSURLRequest *)canonicalRequestForRequest:
+        (NSURLRequest *)request {
+    return SSGrandSlamIdentityRequest(request);
+}
+
+- (void)startLoading {
+    // Identity was injected in canonicalRequestForRequest:;
+    // re-applying is idempotent and covers any path that
+    // skipped it, without logging the request twice.
+    NSMutableURLRequest *forwarded =
+        [SSGrandSlamIdentityRequestInternal(self.request, NO)
+            mutableCopy];
+    [NSURLProtocol setProperty:@YES
+                        forKey:SSGrandSlamForwardedKey
+                     inRequest:forwarded];
+    NSString *method = SSGrandSlamLogToken(
+        forwarded.HTTPMethod, 16);
+    NSString *path = SSGrandSlamLogToken(forwarded.URL.path, 128);
+    NSURLSessionDataTask *task =
+        [[NSURLSession sharedSession]
+            dataTaskWithRequest:forwarded
+            completionHandler:^(NSData *data,
+                                NSURLResponse *response,
+                                NSError *error) {
+        NSInteger httpStatus = 0;
+        if ([response isKindOfClass:NSHTTPURLResponse.class]) {
+            httpStatus =
+                [(NSHTTPURLResponse *)response statusCode];
+        }
+        SSGrandSlamLogLine([NSString stringWithFormat:
+            @"resp method=%@ path=%@ http=%@ ec=%@ error=%@",
+            method, path,
+            httpStatus ? [NSString stringWithFormat:@"%ld",
+                (long)httpStatus] : @"-",
+            SSGrandSlamLogToken(
+                SSGrandSlamStatusErrorCode(data), 16),
+            SSGrandSlamErrorToken(error)]);
+        self.forwardTask = nil;
+        BOOL stopped;
+        @synchronized (self) { stopped = self.stopped; }
+        if (stopped) return;
+        id<NSURLProtocolClient> client = self.client;
+        if (error) {
+            [client URLProtocol:self didFailWithError:error];
+        } else if (response) {
+            [client URLProtocol:self
+                didReceiveResponse:response
+                cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+            if (data.length) {
+                [client URLProtocol:self didLoadData:data];
+            }
+            [client URLProtocolDidFinishLoading:self];
+        } else {
+            [client URLProtocol:self didFailWithError:
+                [NSError errorWithDomain:@"AppNextGrandSlam"
+                    code:-1 userInfo:@{
+                        NSLocalizedDescriptionKey:
+                            @"Empty GrandSlam response"}]];
+        }
+    }];
+    self.forwardTask = task;
+    [task resume];
+}
+
+- (void)stopLoading {
+    @synchronized (self) { self.stopped = YES; }
+    [self.forwardTask cancel];
+}
+
+@end
+
+// MARK: - Session / configuration hooks
+
+static void SSGrandSlamInsertProtocol(
+        NSURLSessionConfiguration *config) {
+    NSMutableArray *classes =
+        [config.protocolClasses mutableCopy]
+            ?: [NSMutableArray array];
+    if (![classes containsObject:AppNextGrandSlamProtocol.class]) {
+        [classes insertObject:AppNextGrandSlamProtocol.class
+                      atIndex:0];
+        config.protocolClasses = classes;
+    }
+}
+
+@interface NSURLSessionConfiguration (AppNextGrandSlam)
+@end
+
+@implementation NSURLSessionConfiguration (AppNextGrandSlam)
+
++ (NSURLSessionConfiguration *)
+        hook_defaultSessionConfiguration {
+    NSURLSessionConfiguration *config =
+        [self hook_defaultSessionConfiguration];
+    SSGrandSlamInsertProtocol(config);
+    return config;
+}
+
++ (NSURLSessionConfiguration *)
+        hook_ephemeralSessionConfiguration {
+    NSURLSessionConfiguration *config =
+        [self hook_ephemeralSessionConfiguration];
+    SSGrandSlamInsertProtocol(config);
+    return config;
+}
+
+@end
 
 @interface NSURLSession (AppNextGrandSlam)
 @end
@@ -106,11 +533,13 @@ static NSURLRequest *SSGrandSlamIdentityRequest(NSURLRequest *request) {
 @end
 
 // One-time repair after a -20970 / -29004 sign-in failure:
-// re-apply the known-good anisette settings and drop the
-// stuck ADI blob so the next single retry provisions fresh.
-// Guarded to once a day so a genuinely wrong password does
-// not reset the session on every attempt. The signing
-// certificate slots are not touched.
+// re-apply the known-good anisette settings only. The ADI
+// blob (adi.pb) is deliberately kept: a freshly provisioned
+// anisette identity is mostly rejected with -29004, so an
+// identity that once passed must be preserved. Guarded to
+// once a day so a genuinely wrong password does not churn
+// settings on every attempt. The signing certificate slots
+// are not touched.
 void SSGrandSlamFailureResetOnce(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSTimeInterval last = [defaults doubleForKey:
@@ -127,15 +556,26 @@ void SSGrandSlamFailureResetOnce(void) {
                  forKey:@"customAnisetteClientInfo"];
     [defaults setObject:@"akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
                  forKey:@"customAnisetteUserAgent"];
-    SSKeychainWrite(@"adiPb", nil);
     [defaults synchronize];
     NSLog(@"[AppNext] GrandSlam failure repair: anisette settings "
-          @"re-seeded, adi.pb reset (once a day at most)");
+          @"re-seeded, adi.pb kept (once a day at most)");
 }
 
 void SSInstallGrandSlamIdentityHook(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        // Protocol interception sees every gsa.apple.com
+        // request, including Swift concurrency
+        // session.data(for:) sends that may bypass the ObjC
+        // dataTask entry points swizzled below.
+        [NSURLProtocol registerClass:
+            AppNextGrandSlamProtocol.class];
+        swizzleClassMethod(NSURLSessionConfiguration.class,
+            @selector(defaultSessionConfiguration),
+            @selector(hook_defaultSessionConfiguration));
+        swizzleClassMethod(NSURLSessionConfiguration.class,
+            @selector(ephemeralSessionConfiguration),
+            @selector(hook_ephemeralSessionConfiguration));
         swizzle(NSURLSession.class,
             @selector(dataTaskWithRequest:completionHandler:),
             @selector(hook_dataTaskWithRequest:completionHandler:));
@@ -148,8 +588,9 @@ void SSInstallGrandSlamIdentityHook(void) {
         swizzle(NSURLSession.class,
             @selector(uploadTaskWithRequest:fromData:),
             @selector(hook_uploadTaskWithRequest:fromData:));
-        NSLog(@"[AppNext] GrandSlam client-identity hook installed "
-              @"(X-Apple-Client-App-Name / "
-              @"X-Apple-I-Client-Bundle-Id / capp)");
+        NSLog(@"[AppNext] GrandSlam Xcode-identity protocol "
+              @"installed (NSURLProtocol + configuration / "
+              @"dataTask hooks, capp/cbid/SRL, modern "
+              @"client-info)");
     });
 }
