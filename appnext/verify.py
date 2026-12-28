@@ -575,6 +575,23 @@ def main():
           and ('プロファイルの配置で失敗しました'.encode() in swiftui
                or 'プロファイルの配置で失敗しました'.encode('utf-16-le')
                in swiftui))
+    # 1.6.2: ProfileInstall repair in the host engine. The
+    # store refresh rejection is a negative misagent Status
+    # (profile rejected); repair fetches fresh profiles for
+    # every registered App ID and installs them with remove +
+    # retry, route switching, and certificate re-creation as
+    # a last resort (never revoking).
+    check('profileinstall repair trace',
+          ('リフレッシュ修復（ProfileInstall対策）'.encode()
+           in swiftui
+           or 'リフレッシュ修復（ProfileInstall対策）'
+           .encode('utf-16-le') in swiftui)
+          and ('プロファイル再配置OK'.encode() in swiftui
+               or 'プロファイル再配置OK'.encode('utf-16-le')
+               in swiftui)
+          and ('証明書を作り直して再試行します'.encode() in swiftui
+               or '証明書を作り直して再試行します'
+               .encode('utf-16-le') in swiftui))
     check('jit menu trace',
           'JIT有効化'.encode() in swiftui
           and '署名・インストール'.encode() in swiftui
