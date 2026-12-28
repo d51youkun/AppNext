@@ -64,53 +64,126 @@ enum AppNextSignError: LocalizedError {
     }
 }
 
-/// AppNext 1.6.3: GrandSlam client-identity headers.
+/// AppNext 1.6.4: GrandSlam client-identity headers.
 ///
 /// Since 2026-12-25 Apple's GrandSlam endpoint rejects the SRP
 /// init request with -20970 before the password is checked,
-/// unless the request names the client app
-/// (X-Apple-Client-App-Name / X-Apple-I-Client-Bundle-Id, plus
-/// capp in the cpd payload; verified upstream in
-/// SideStore/SideSign#15 and isideload). AltSign does not send
-/// them yet, so inject at the URLSession layer in the host
-/// process too. Only gsa.apple.com requests are touched.
+/// unless the request carries a recognised client identity.
+/// 1.6.3's minimal SideStore identity still got -20970 on
+/// device, so this now sends the complete Xcode identity
+/// verified upstream (SideStore/SideSign#13, isideload
+/// 476ca113): app name / bundle id / X-Apple-App-Info /
+/// X-Xcode-Version / serial headers plus capp/cbid and the
+/// serial in the cpd payload, always overwritten. The old
+/// anisette client-info label is modernised on GSA requests
+/// only (the provisioning seed values are unchanged).
+/// AltSign does not send these yet, so inject at the
+/// URLSession layer in the host process too. Only
+/// gsa.apple.com requests are touched.
 enum AppNextGrandSlam {
     static func identityRequest(_ request: URLRequest) -> URLRequest {
         guard request.url?.host?.lowercased() == "gsa.apple.com"
         else { return request }
         var mutable = request
-        if mutable.value(forHTTPHeaderField: "X-Apple-Client-App-Name") == nil {
-            mutable.setValue("SideStore",
-                             forHTTPHeaderField: "X-Apple-Client-App-Name")
+        var streamDrained = false
+        if mutable.httpBody == nil, let stream = mutable.httpBodyStream,
+           let drained = drain(stream) {
+            mutable.httpBody = drained
+            mutable.httpBodyStream = nil
+            streamDrained = true
         }
-        if mutable.value(forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id") == nil {
-            mutable.setValue("com.SideStore.SideStore",
-                             forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id")
-        }
-        if let clientInfo = mutable.value(forHTTPHeaderField: "X-MMe-Client-Info"),
-           clientInfo.contains("<macOS;") {
-            mutable.setValue(
-                clientInfo.replacingOccurrences(of: "<macOS;",
-                                                with: "<Mac OS X;"),
-                forHTTPHeaderField: "X-MMe-Client-Info")
-        }
-        if let body = mutable.httpBody, !body.isEmpty,
-           var plist = (try? PropertyListSerialization.propertyList(
-               from: body, options: [], format: nil)) as? [String: Any],
-           var req = plist["Request"] as? [String: Any],
-           var cpd = req["cpd"] as? [String: Any],
-           cpd["capp"] == nil {
-            cpd["capp"] = "SideStore"
-            req["cpd"] = cpd
-            plist["Request"] = req
-            if let rewritten = try? PropertyListSerialization.data(
-                fromPropertyList: plist, format: .xml, options: 0) {
-                mutable.httpBody = rewritten
-                mutable.setValue("\(rewritten.count)",
-                                 forHTTPHeaderField: "Content-Length")
+        var serial = validSerial(
+            mutable.value(forHTTPHeaderField: "X-Apple-I-SRL-NO"))
+        var bodyRewritten = false
+        if let body = mutable.httpBody, !body.isEmpty {
+            var format = PropertyListSerialization.PropertyListFormat.xml
+            if var plist = (try? PropertyListSerialization.propertyList(
+                   from: body, options: [], format: &format))
+                   as? [String: Any],
+               var req = plist["Request"] as? [String: Any] {
+                var cpd = req["cpd"] as? [String: Any] ?? [:]
+                if let cpdSerial = validSerial(cpd["X-Apple-I-SRL-NO"]) {
+                    serial = cpdSerial
+                }
+                let finalSerial = serial ?? "C02000000000"
+                serial = finalSerial
+                cpd["capp"] = "Xcode"
+                cpd["cbid"] = "com.apple.dt.Xcode"
+                cpd["X-Apple-I-SRL-NO"] = finalSerial
+                req["cpd"] = cpd
+                plist["Request"] = req
+                if let rewritten = try? PropertyListSerialization.data(
+                    fromPropertyList: plist, format: format, options: 0) {
+                    mutable.httpBody = rewritten
+                    bodyRewritten = true
+                }
             }
         }
+        if bodyRewritten || streamDrained {
+            mutable.setValue("\(mutable.httpBody?.count ?? 0)",
+                             forHTTPHeaderField: "Content-Length")
+        }
+        mutable.setValue("Xcode",
+                         forHTTPHeaderField: "X-Apple-Client-App-Name")
+        mutable.setValue("com.apple.dt.Xcode",
+                         forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id")
+        mutable.setValue("com.apple.gs.xcode.auth",
+                         forHTTPHeaderField: "X-Apple-App-Info")
+        mutable.setValue("27.0 (27A5218g)",
+                         forHTTPHeaderField: "X-Xcode-Version")
+        mutable.setValue(serial ?? "C02000000000",
+                         forHTTPHeaderField: "X-Apple-I-SRL-NO")
+        mutable.setValue(
+            "<MacBookPro17,1> <Mac OS X;26.2.2;25C56> "
+                + "<com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+            forHTTPHeaderField: "X-MMe-Client-Info")
+        let userAgent = mutable.value(forHTTPHeaderField: "User-Agent")
+        if userAgent == nil || userAgent!.contains("akd/")
+            || userAgent!.contains("CFNetwork/811") {
+            mutable.setValue("akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0",
+                             forHTTPHeaderField: "User-Agent")
+        }
         return mutable
+    }
+
+    /// A usable serial is a non-empty string other than "0"
+    /// (cpd sometimes carries an empty / zero placeholder).
+    private static func validSerial(_ value: Any?) -> String? {
+        let text: String?
+        switch value {
+        case let string as String:
+            text = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        case let number as NSNumber:
+            text = number.stringValue
+        default:
+            text = nil
+        }
+        guard let text = text, !text.isEmpty, text != "0" else {
+            return nil
+        }
+        return text
+    }
+
+    /// Drain an httpBodyStream into data so the cpd payload
+    /// can be rewritten.
+    private static func drain(_ stream: InputStream) -> Data? {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        if stream.streamStatus == .notOpen {
+            stream.open()
+        }
+        defer { stream.close() }
+        while true {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            if read > 0 {
+                data.append(buffer, count: read)
+            } else if read == 0 {
+                break
+            } else {
+                return data.isEmpty ? nil : data
+            }
+        }
+        return data
     }
 
     private static var installed = false
