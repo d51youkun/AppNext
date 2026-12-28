@@ -768,6 +768,20 @@ def main():
           ('セッションが切れました'.encode('utf-8') in support
            or 'セッションが切れました'.encode('utf-16-le') in support)
           and b'hook_alertControllerWithTitle' in support)
+    # 1.6.3: GrandSlam client-identity injection in the store
+    # process (headers + capp) and -20970/-29004 guidance.
+    for needle in (b'X-Apple-Client-App-Name',
+                   b'X-Apple-I-Client-Bundle-Id',
+                   b'gsa.apple.com',
+                   b'capp',
+                   b'AppNextGrandSlamResetAt',
+                   b'hook_dataTaskWithRequest'):
+        check(f'grandslam identity trace {needle.decode()}',
+              needle in support)
+    check('grandslam -20970 guidance trace',
+          'サインインに失敗しました（-20970）'.encode('utf-8') in support
+          or 'サインインに失敗しました（-20970）'.encode('utf-16-le')
+          in support)
     # Rollback seed trace (back to working 1.4.4 defaults).
     check('rollback seed trace',
           b'AppNextRollbackSeed' in swiftui
@@ -822,6 +836,11 @@ def main():
     check('anisette client-info key casing',
           b'X-MMe-Client-Info' in lcsui
           and b'X-Mme-Client-Info' not in lcsui)
+    # 1.6.3: host-side GrandSlam identity + anisette fallback.
+    check('grandslam host identity trace',
+          b'X-Apple-Client-App-Name' in lcsui
+          and b'X-Apple-I-Client-Bundle-Id' in lcsui
+          and b'mac-ani.jkcoxson.com' in lcsui)
     # Certificate import as-is (picker .p12/.mobileprovision/.zip,
     # keychain persistence, cert-limit guidance to import instead
     # of revoking).
