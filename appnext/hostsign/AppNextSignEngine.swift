@@ -119,10 +119,10 @@ enum AppNextGrandSlam {
         guard !installed else { return }
         installed = true
         let pairs: [(Selector, Selector)] = [
-            (#selector(URLSession.dataTask(with:completionHandler:)),
-             #selector(URLSession.appnext_dataTask(with:completionHandler:))),
-            (#selector(URLSession.dataTask(with:)),
-             #selector(URLSession.appnext_dataTask(with:))),
+            (Selector("dataTaskWithRequest:completionHandler:"),
+             Selector("appnext_dataTaskWithRequest:completionHandler:")),
+            (Selector("dataTaskWithRequest:"),
+             Selector("appnext_dataTaskWithRequest:")),
         ]
         for (original, swizzled) in pairs {
             guard let originalMethod = class_getInstanceMethod(
