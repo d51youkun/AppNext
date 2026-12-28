@@ -1721,6 +1721,85 @@ def step_extras(tree, hostsign_dir):
         'AppNextVPN settings-bottom + store wizard entry')
 
 
+def step_grandslam_identity(tree, hostsign_dir):
+    """1.6.3: サインイン失敗 -20970 対策。
+
+    2026-12-25 の Apple GrandSlam 変更で、SRP init がアプリ名
+    ヘッダー（X-Apple-Client-App-Name /
+    X-Apple-I-Client-Bundle-Id、cpd の capp）なしだとパスワード
+    確認前に -20970 で弾かれるようになった（上流
+    SideStore/SideSign#15 等で実機検証済み）。内蔵ストアは
+    プリビルドのため、ストア内プロセスの NSURLSession 層で
+    gsa.apple.com 宛てだけに注入する（AppNextGrandSlam.m）。
+    あわせて anisette 種まきを marker 3 で再適用（ドリフト検知
+    拡張、ログイン済みなら adi.pb は消さない）と、-20970 /
+    -29004 の日本語案内＋1日1回までの修復リセットを入れる。
+    証明書・ログイン状態は壊さない。
+    """
+    hooks_path = os.path.join(tree, 'SideStoreSupport',
+                              'SideStoreHooks.m')
+    # 種まき marker 2 -> 3（再適用）とドリフト検知拡張。
+    replace_in_file(hooks_path, [
+        ("""    NSString *clientInfo = [defaults stringForKey:@"customAnisetteClientInfo"];
+    BOOL drifted = [defaults boolForKey:@"useOnDeviceAnisette"] ||
+        [clientInfo containsString:@"com.apple.dt.Xcode"] ||
+        [clientInfo containsString:@"<macOS;"];
+    if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 2 &&
+        !drifted) return;""",
+         """    NSString *clientInfo = [defaults stringForKey:@"customAnisetteClientInfo"];
+    NSString *userAgent = [defaults stringForKey:@"customAnisetteUserAgent"];
+    NSString *anisetteURL = [defaults stringForKey:@"menuAnisetteURL"];
+    BOOL drifted = [defaults boolForKey:@"useOnDeviceAnisette"] ||
+        ![defaults boolForKey:@"disableAnisetteRotation"] ||
+        ![anisetteURL isEqualToString:@"https://new.ani.sidestore.io"] ||
+        ![clientInfo isEqualToString:@"<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"] ||
+        ![userAgent isEqualToString:@"akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"];
+    if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 3 &&
+        !drifted) return;""", 1),
+        ('    [defaults setInteger:2 forKey:@"AppNextAnisetteSeedVersion"];',
+         '    [defaults setInteger:3 forKey:@"AppNextAnisetteSeedVersion"];',
+         1),
+        # ログイン済み（トークンあり）なら adi.pb は消さない。
+        ('    SSKeychainWrite(@"adiPb", nil);',
+         '    if (!SSKeychainRead(@"appleIDXcodeToken").length) {\n'
+         '        SSKeychainWrite(@"adiPb", nil);\n'
+         '    }', 1),
+    ], 'anisette seed marker 3 + drift repair')
+    # -20970 / -29004 日本語案内＋修復リセット（宣言＋分岐）。
+    replace_in_file(hooks_path, [
+        ('static NSString *SSFriendlyAuthError(NSString *text) {',
+         'void SSGrandSlamFailureResetOnce(void);\n'
+         'static NSString *SSFriendlyAuthError(NSString *text) {', 1),
+        ('    if ([lower containsString:@"-1001"] ||',
+         '    if ([lower containsString:@"-20970"]) {\n'
+         '        SSGrandSlamFailureResetOnce();\n'
+         '        return @"サインインに失敗しました（-20970）。パスワードが違う場合もありますが、Apple側の確認で弾かれることもあります。設定を修復したので、少し待ってからもう一度だけ試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"-29004"]) {\n'
+         '        SSGrandSlamFailureResetOnce();\n'
+         '        return @"Apple側の環境確認で弾かれました（-29004）。設定を修復したので、少し待ってからもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"-1001"] ||', 1),
+    ], 'grandslam -20970/-29004 Japanese guidance')
+    # GrandSlam 注入コードを末尾に追加して install から呼ぶ。
+    grandslam = open(os.path.join(hostsign_dir,
+                                  'AppNextGrandSlam.m'),
+                     encoding='utf-8').read()
+    hooks = open(hooks_path, encoding='utf-8').read()
+    if 'SSInstallGrandSlamIdentityHook' in hooks:
+        fail('GrandSlam identity hook already present')
+    hooks += '\n' + grandslam + '\n'
+    open(hooks_path, 'w', encoding='utf-8').write(hooks)
+    replace_in_file(hooks_path, [
+        ('void installSideStoreHooks(void) {',
+         'void SSInstallGrandSlamIdentityHook(void);\n'
+         'void installSideStoreHooks(void) {\n'
+         '    SSInstallGrandSlamIdentityHook();', 1),
+    ], 'grandslam identity hook install')
+    log('  grandslam: client-identity headers + capp injection, '
+        'anisette seed marker 3, -20970/-29004 guidance')
+
+
 def step_container_names(tree):
     """1.6.1: コンテナフォルダ名をアプリ名と同じにする。
 
@@ -1970,6 +2049,7 @@ def main():
              fail, log)
     step_notification(args.tree, args.hostsign)
     step_extras(args.tree, args.hostsign)
+    step_grandslam_identity(args.tree, args.hostsign)
     step_container_names(args.tree)
     step_source_fix(args.tree)
     step_widget(args.tree, args.hostsign)
