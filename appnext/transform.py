@@ -1722,19 +1722,28 @@ def step_extras(tree, hostsign_dir):
 
 
 def step_grandslam_identity(tree, hostsign_dir):
-    """1.6.3: サインイン失敗 -20970 対策。
+    """1.6.4: サインイン失敗 -20970 対策。
 
-    2026-12-25 の Apple GrandSlam 変更で、SRP init がアプリ名
-    ヘッダー（X-Apple-Client-App-Name /
-    X-Apple-I-Client-Bundle-Id、cpd の capp）なしだとパスワード
-    確認前に -20970 で弾かれるようになった（上流
-    SideStore/SideSign#15 等で実機検証済み）。内蔵ストアは
-    プリビルドのため、ストア内プロセスの NSURLSession 層で
-    gsa.apple.com 宛てだけに注入する（AppNextGrandSlam.m）。
+    2026-12-25 の Apple GrandSlam 変更で、SRP init が認められた
+    クライアント identity なしだとパスワード確認前に -20970 で
+    弾かれるようになった。1.6.3 の最小 identity（SideStore 名 /
+    bundle id + capp=SideStore）を dataTaskWithRequest: 系
+    swizzle で注入しても実機で依然 -20970 だった。SideSign は
+    Swift concurrency の session.data(for:) で送信し公開 ObjC
+    入口を確実には通らないため、1.6.4 は NSURLProtocol で
+    gsa.apple.com 宛てだけを intercept し、上流検証済みの完全
+    Xcode identity（SideStore/SideSign#13、isideload 476ca113：
+    Xcode / com.apple.dt.Xcode / com.apple.gs.xcode.auth /
+    X-Xcode-Version / SRL-NO、cpd の capp/cbid/SRL-NO）を常時
+    上書き注入する。旧 client-info は GSA リクエストだけ現代化
+    し、anisette provisioning 側の種まき値は変えない。診断
+    ログ（日時・method・path・Request.o・capp 有無・現代化
+    有無・HTTP status・Status.ec・error 説明のみ、秘密情報は
+    記録しない）を Documents/AppNextGrandSlam.log へ残す。
     あわせて anisette 種まきを marker 3 で再適用（ドリフト検知
-    拡張、ログイン済みなら adi.pb は消さない）と、-20970 /
-    -29004 の日本語案内＋1日1回までの修復リセットを入れる。
-    証明書・ログイン状態は壊さない。
+    拡張、adi.pb は消さない）と、-20970 / -29004 の日本語案内
+    ＋1日1回までの修復リセット（種まき再適用のみ、adi.pb は
+    保持）を入れる。証明書・ログイン状態は壊さない。
     """
     hooks_path = os.path.join(tree, 'SideStoreSupport',
                               'SideStoreHooks.m')
@@ -1796,8 +1805,10 @@ def step_grandslam_identity(tree, hostsign_dir):
          'void installSideStoreHooks(void) {\n'
          '    SSInstallGrandSlamIdentityHook();', 1),
     ], 'grandslam identity hook install')
-    log('  grandslam: client-identity headers + capp injection, '
-        'anisette seed marker 3, -20970/-29004 guidance')
+    log('  grandslam: NSURLProtocol intercept + complete Xcode '
+        'identity (capp/cbid/SRL, modern client-info, '
+        'diagnostic log), anisette seed marker 3, adi.pb kept, '
+        '-20970/-29004 guidance')
 
 
 def step_container_names(tree):
