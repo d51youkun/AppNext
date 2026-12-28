@@ -266,7 +266,13 @@ struct AppNextSignView: View {
     @ViewBuilder
     private var refreshSection: some View {
         section(title: "リフレッシュ",
-                footer: "元のIPAをキャッシュしているため、再署名して入れ直します。インポートした証明書でもリフレッシュできます。AppNext本体を更新する場合は、AppNextのIPAを選んでインストールしてください。") {
+                footer: "元のIPAをキャッシュしているため、再署名して入れ直します。インポートした証明書でもリフレッシュできます。AppNext本体を更新する場合は、AppNextのIPAを選んでインストールしてください。AppNextStoreの更新で「ProfileInstall」エラーが出る場合は「リフレッシュ修復」を実行してください。新しいプロファイルを取得して配置し直します（証明書は失効しません）。") {
+            Button {
+                Task { await engine.repairRefreshProfiles() }
+            } label: {
+                Text("リフレッシュ修復（ProfileInstall対策）")
+            }
+            .disabled(engine.busy)
             if engine.managedApps.isEmpty {
                 Text("管理中のアプリはありません")
                     .foregroundColor(.secondary)
