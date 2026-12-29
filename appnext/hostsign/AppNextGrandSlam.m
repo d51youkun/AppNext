@@ -1,4 +1,4 @@
-// AppNext 1.6.4: GrandSlam client-identity injection.
+// AppNext 1.6.4/1.6.5: GrandSlam client-identity injection.
 //
 // Since 2026-12-25 Apple's GrandSlam endpoint
 // (gsa.apple.com/grandslam/GsService2) rejects the SRP init
@@ -35,9 +35,19 @@
 // Diagnostics: one request line and one response line per
 // GSA request go to NSLog and Documents/AppNextGrandSlam.log
 // (date, method, path, plist Request.o, capp presence,
-// client-info/UA modernisation, HTTP status, Status.ec,
-// transport error description). Passwords, tokens, Apple
-// IDs and one-time codes are never recorded.
+// client-info/UA modernisation, client-info class, serial
+// placeholder/present, anisette host, seed generation, HTTP
+// status, Status.ec/hsc, transport error description, plus
+// repair lines). Passwords, tokens, Apple IDs, serial
+// values and one-time codes are never recorded.
+//
+// 1.6.5: with the identity injection in place the device
+// moved from -20970 to -29004 (environment mismatch), i.e.
+// Apple now refuses the anisette identity itself. The seed
+// (transform marker 4) provisions with the modern
+// client-info and the placeholder serial, and a -29004
+// rebuilds the identity (adi.pb + identifier) instead of
+// keeping a refused one.
 
 static NSString *const SSGrandSlamForwardedKey =
     @"AppNextGrandSlamForwarded";
@@ -331,13 +341,32 @@ static NSURLRequest *SSGrandSlamIdentityRequestInternal(
                         forKey:SSGrandSlamAppliedKey
                      inRequest:mutable];
     if (logRequest && !alreadyApplied) {
+        // Environment summary for -29004 diagnosis: which
+        // client-info label went out, whether the serial is
+        // the placeholder or a real one (value itself is
+        // never logged), where anisette data comes from and
+        // which seed generation applied it.
+        NSUserDefaults *defaults =
+            NSUserDefaults.standardUserDefaults;
+        NSString *anisetteHost = [NSURL URLWithString:
+            [defaults stringForKey:@"menuAnisetteURL"]].host;
         SSGrandSlamLogLine([NSString stringWithFormat:
-            @"req method=%@ path=%@ o=%@ capp=%@ modernized=%@",
+            @"req method=%@ path=%@ o=%@ capp=%@ modernized=%@ "
+            @"ci=%@ serial=%@ anisette=%@ seed=%ld",
             SSGrandSlamLogToken(mutable.HTTPMethod, 16),
             SSGrandSlamLogToken(mutable.URL.path, 128),
             SSGrandSlamLogToken(operation, 32),
             cappPresent ? @"yes" : @"no",
-            modernized ? @"yes" : @"no"]);
+            modernized ? @"yes" : @"no",
+            [[mutable valueForHTTPHeaderField:
+                @"X-MMe-Client-Info"] isEqualToString:
+                SSGrandSlamModernClientInfo]
+                ? @"modern" : @"other",
+            [serial isEqualToString:SSGrandSlamDefaultSerial]
+                ? @"placeholder" : @"present",
+            SSGrandSlamLogToken(anisetteHost, 64),
+            (long)[defaults integerForKey:
+                @"AppNextAnisetteSeedVersion"]]);
     }
     return mutable;
 }
@@ -347,8 +376,9 @@ static NSURLRequest *SSGrandSlamIdentityRequest(
     return SSGrandSlamIdentityRequestInternal(request, YES);
 }
 
-// Status.ec from a GrandSlam plist response, if present.
-static NSString *SSGrandSlamStatusErrorCode(NSData *data) {
+// Status.ec / Status.hsc from a GrandSlam plist response.
+static NSString *SSGrandSlamStatusField(NSData *data,
+                                        NSString *field) {
     if (!data.length) return nil;
     id plist = [NSPropertyListSerialization
         propertyListWithData:data options:0 format:nil
@@ -356,11 +386,11 @@ static NSString *SSGrandSlamStatusErrorCode(NSData *data) {
     if (![plist isKindOfClass:NSDictionary.class]) return nil;
     id status = [(NSDictionary *)plist objectForKey:@"Status"];
     if (![status isKindOfClass:NSDictionary.class]) return nil;
-    id ec = [(NSDictionary *)status objectForKey:@"ec"];
-    if ([ec isKindOfClass:NSNumber.class]) {
-        return [(NSNumber *)ec stringValue];
+    id value = [(NSDictionary *)status objectForKey:field];
+    if ([value isKindOfClass:NSNumber.class]) {
+        return [(NSNumber *)value stringValue];
     }
-    if ([ec isKindOfClass:NSString.class]) return ec;
+    if ([value isKindOfClass:NSString.class]) return value;
     return nil;
 }
 
@@ -419,12 +449,15 @@ static NSString *SSGrandSlamStatusErrorCode(NSData *data) {
                 [(NSHTTPURLResponse *)response statusCode];
         }
         SSGrandSlamLogLine([NSString stringWithFormat:
-            @"resp method=%@ path=%@ http=%@ ec=%@ error=%@",
+            @"resp method=%@ path=%@ http=%@ ec=%@ hsc=%@ "
+            @"error=%@",
             method, path,
             httpStatus ? [NSString stringWithFormat:@"%ld",
                 (long)httpStatus] : @"-",
             SSGrandSlamLogToken(
-                SSGrandSlamStatusErrorCode(data), 16),
+                SSGrandSlamStatusField(data, @"ec"), 16),
+            SSGrandSlamLogToken(
+                SSGrandSlamStatusField(data, @"hsc"), 16),
             SSGrandSlamErrorToken(error)]);
         self.forwardTask = nil;
         BOOL stopped;
@@ -532,14 +565,29 @@ static void SSGrandSlamInsertProtocol(
 
 @end
 
-// One-time repair after a -20970 / -29004 sign-in failure:
-// re-apply the known-good anisette settings only. The ADI
-// blob (adi.pb) is deliberately kept: a freshly provisioned
-// anisette identity is mostly rejected with -29004, so an
-// identity that once passed must be preserved. Guarded to
-// once a day so a genuinely wrong password does not churn
-// settings on every attempt. The signing certificate slots
-// are not touched.
+// Re-apply the known-good anisette settings (1.6.5: modern
+// client-info + matching UA + placeholder serial, the same
+// combination the GSA injection sends, so provisioning and
+// GrandSlam agree on the environment).
+static void SSGrandSlamSeedAnisetteSettings(
+        NSUserDefaults *defaults) {
+    [defaults setBool:NO forKey:@"useOnDeviceAnisette"];
+    [defaults setBool:YES forKey:@"disableAnisetteRotation"];
+    [defaults setObject:@"https://new.ani.sidestore.io"
+                 forKey:@"menuAnisetteURL"];
+    [defaults setObject:SSGrandSlamModernClientInfo
+                 forKey:@"customAnisetteClientInfo"];
+    [defaults setObject:SSGrandSlamModernUserAgent
+                 forKey:@"customAnisetteUserAgent"];
+    [defaults setObject:SSGrandSlamDefaultSerial
+                 forKey:@"customAnisetteSerialNumber"];
+}
+
+// One-time repair after a -20970 sign-in failure: re-apply
+// the anisette settings only, keeping the ADI identity.
+// Guarded to once a day so a genuinely wrong password does
+// not churn settings on every attempt. The signing
+// certificate slots are not touched.
 void SSGrandSlamFailureResetOnce(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSTimeInterval last = [defaults doubleForKey:
@@ -547,18 +595,54 @@ void SSGrandSlamFailureResetOnce(void) {
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     if (now - last < 24 * 60 * 60) return;
     [defaults setDouble:now forKey:@"AppNextGrandSlamResetAt"];
-    [defaults setBool:NO forKey:@"useOnDeviceAnisette"];
-    [defaults setBool:YES forKey:@"disableAnisetteRotation"];
-    [defaults setObject:@"https://new.ani.sidestore.io"
-                 forKey:@"menuAnisetteURL"];
-    [defaults setObject:@"<MacBookPro13,3> <Mac OS X;10.12.6;16G29> "
-                         "<com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-                 forKey:@"customAnisetteClientInfo"];
-    [defaults setObject:@"akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
-                 forKey:@"customAnisetteUserAgent"];
+    SSGrandSlamSeedAnisetteSettings(defaults);
     [defaults synchronize];
-    NSLog(@"[AppNext] GrandSlam failure repair: anisette settings "
-          @"re-seeded, adi.pb kept (once a day at most)");
+    SSGrandSlamLogLine(@"repair kind=-20970 settings-reseeded "
+                       @"identity=kept");
+}
+
+// Repair after a -29004 (environment mismatch) failure.
+// Apple is refusing the anisette identity itself, and a
+// refused identity never passes later, so keeping it (the
+// 1.6.4 approach) cannot recover. Drop adi.pb together
+// with the identifier so the next sign-in provisions a
+// fresh identity, now with the placeholder serial seeded
+// above (identities provisioned without a serial are
+// mostly refused since 2026-12-20; with one, upstream
+// reports the first identity is accepted). At most five
+// identity rebuilds a day; the certificate and any stored
+// login token are not touched.
+void SSGrandSlamEnvironmentReset(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    NSTimeInterval windowStart = [defaults doubleForKey:
+        @"AppNextGrandSlamEnvResetWindowAt"];
+    NSInteger count = [defaults integerForKey:
+        @"AppNextGrandSlamEnvResetCount"];
+    if (now - windowStart >= 24 * 60 * 60) {
+        windowStart = now;
+        count = 0;
+    }
+    if (count >= 5) {
+        SSGrandSlamLogLine(@"repair kind=-29004 "
+                           @"identity-reset=skipped-limit");
+        return;
+    }
+    [defaults setDouble:windowStart
+                 forKey:@"AppNextGrandSlamEnvResetWindowAt"];
+    [defaults setInteger:count + 1
+                  forKey:@"AppNextGrandSlamEnvResetCount"];
+    SSGrandSlamSeedAnisetteSettings(defaults);
+    SSKeychainWrite(@"adiPb", nil);
+    SSKeychainWrite(@"identifier", nil);
+    [defaults removeObjectForKey:@"identifier"];
+    [defaults removeObjectForKey:@"customAnisetteDeviceID"];
+    [defaults removeObjectForKey:@"customDeviceID"];
+    [defaults synchronize];
+    SSGrandSlamLogLine([NSString stringWithFormat:
+        @"repair kind=-29004 identity-reset=yes count=%ld "
+        @"serial=placeholder client-info=modern",
+        (long)(count + 1)]);
 }
 
 void SSInstallGrandSlamIdentityHook(void) {
