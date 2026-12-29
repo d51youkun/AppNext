@@ -670,6 +670,8 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             }
         }
         consider(documents.appendingPathComponent(
+            "AppNextStore/Documents/PairingFile_RemoteRP.plist"))
+        consider(documents.appendingPathComponent(
             "SideStore/Documents/PairingFile_RemoteRP.plist"))
         // AppNext2/3 containers have their own Documents, so a
         // pairing file placed from the primary AppNext is invisible
@@ -690,6 +692,8 @@ final class AppNextJITCoordinator: NSObject, ObservableObject {
             }
             consider(shared.appendingPathComponent(
                 "PairingFile_RemoteRP.plist"))
+            consider(shared.appendingPathComponent(
+                "AppNextStore/Documents/PairingFile_RemoteRP.plist"))
             consider(shared.appendingPathComponent(
                 "SideStore/Documents/PairingFile_RemoteRP.plist"))
         }
