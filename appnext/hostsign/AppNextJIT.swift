@@ -1830,11 +1830,11 @@ struct AppNextJITSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Picker("署名して入れたアプリ", selection: $jit.selectedTarget) {
                     Text("このAppNext").tag("host")
-                    Text("AppNext（2）").tag("appnext2")
-                    Text("AppNext（3）").tag("appnext3")
+                    AppNextSlotLabel(slot: "2").tag("appnext2")
+                    AppNextSlotLabel(slot: "3").tag("appnext3")
                     Text("Macで有効化").tag("mac")
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.inline)
                 if jit.selectedTarget == "host" {
                     if guests.isEmpty {
                         Text("スクリプト割り当て先ゲストが見つかりません"
@@ -1907,9 +1907,9 @@ struct AppNextJITSection: View {
                 Button {
                     switch jit.selectedTarget {
                     case "appnext2":
-                        jit.openContainer("appnext2", label: "AppNext（2）")
+                        jit.openContainer("appnext2", label: "AppNext")
                     case "appnext3":
-                        jit.openContainer("appnext3", label: "AppNext（3）")
+                        jit.openContainer("appnext3", label: "AppNext")
                     case "mac":
                         jit.resultText = "MacのAppNext Loaderで"
                             + "「JITを有効化」を実行してください。"

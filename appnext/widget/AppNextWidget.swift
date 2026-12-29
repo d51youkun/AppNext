@@ -68,7 +68,7 @@ enum AppNextWidgetData {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("apps.json")),
                   let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
             else { continue }
-            let apps = list.compactMap { item -> AppNextWidgetApp? in
+            let apps = list.prefix(8).compactMap { item -> AppNextWidgetApp? in
                 guard let name = item["name"] as? String,
                       let bundle = item["bundle"] as? String, !bundle.isEmpty
                 else { return nil }
@@ -180,10 +180,9 @@ struct AppNextWidgetView: View {
     }
 
     private func launchURL(_ app: AppNextWidgetApp) -> URL {
-        let encoded = app.bundle.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? app.bundle
-        return URL(string:
-            "livecontainer://livecontainer-launch?bundle-name=\(encoded)")
+        var link = URLComponents(string: "livecontainer://livecontainer-launch")
+        link?.queryItems = [URLQueryItem(name: "bundle-name", value: app.bundle)]
+        return link?.url
             ?? URL(string: "livecontainer://")!
     }
 }

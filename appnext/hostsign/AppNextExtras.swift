@@ -19,39 +19,76 @@ import AppTrackingTransparency
 // 求め、前面表示とタップでゲスト起動も付ける。
 final class AppNextNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AppNextNotificationDelegate()
+    private var ready = false
+    private var pending: String?
+
+    private func record(_ event: String) {
+        guard let file = LCSharedUtils.appGroupPath()?
+            .appendingPathComponent("LiveContainer/AppNextNotificationLog.txt") else { return }
+        let bytes = Data("\(Date()) \(event)\n".utf8)
+        guard let handle = try? FileHandle(forWritingTo: file) else {
+            try? bytes.write(to: file, options: .withoutOverwriting)
+            return
+        }
+        defer { try? handle.close() }
+        if let end = try? handle.seekToEnd(), end > 65536 { try? handle.truncate(atOffset: 0) }
+        try? handle.write(contentsOf: bytes)
+    }
+
+    func activate() {
+        ready = true
+        if let id = pending { route(id) }
+    }
+
+    private func route(_ id: String) {
+        guard ready else { pending = id; return }
+        pending = nil
+        let model = DataManager.shared.model
+        var link = URLComponents(string: "livecontainer://livecontainer-launch")
+        guard let app = (model.apps + model.hiddenApps).first(where: {
+            $0.appInfo.bundleIdentifier() == id
+        }), let path = app.appInfo.relativeBundlePath else {
+            record("通知タップ：対象が見つかりません")
+            return
+        }
+        link?.queryItems = [URLQueryItem(name: "bundle-name", value: path)]
+        model.selectedTab = .apps
+        model.deepLink = link?.url
+        record("通知タップ：起動要求")
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { self.record("本体で前面表示を要求") }
         completionHandler([.banner, .sound, .badge, .list])
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let guestId = info["appnextGuestBundleId"] as? String {
-            let model = DataManager.shared.model
-            let all = model.apps + model.hiddenApps
-            if let app = all.first(where: { $0.appInfo.bundleIdentifier() == guestId }),
-               let rel = app.appInfo.relativeBundlePath,
-               let url = URL(string: "livecontainer://livecontainer-launch?bundle-name=\(rel)") {
-                model.selectedTab = .apps
-                model.deepLink = url
-            }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              !(response.notification.request.trigger is UNPushNotificationTrigger),
+              let id = info["appnextGuestBundleId"] as? String else {
+            completionHandler()
+            return
         }
-        completionHandler()
+        DispatchQueue.main.async {
+            self.route(id)
+            completionHandler()
+        }
     }
 }
 
 enum AppNextNotificationSetup {
     static func setup() {
         let center = UNUserNotificationCenter.current()
-        center.delegate = AppNextNotificationDelegate.shared
+        AppNextNotificationDelegate.shared.activate()
         center.getNotificationSettings { settings in
             if settings.authorizationStatus == .notDetermined {
                 center.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
             }
         }
-        UIApplication.shared.registerForRemoteNotifications()
     }
 }
 
@@ -70,10 +107,10 @@ enum AppNextIconSource {
                             relativeBundlePath: nil))
         // AppNext2/3は右下に2/3バッジ入りのアイコン。
         if let base = hostIcon() {
-            result.append(Entry(id: "host2", name: "AppNext（2）",
+            result.append(Entry(id: "host2", name: "AppNext",
                                 icon: badged(base, text: "2"),
                                 relativeBundlePath: nil))
-            result.append(Entry(id: "host3", name: "AppNext（3）",
+            result.append(Entry(id: "host3", name: "AppNext",
                                 icon: badged(base, text: "3"),
                                 relativeBundlePath: nil))
         }
@@ -366,27 +403,29 @@ enum AppNextWidgetStore {
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         var list: [[String: Any]] = []
-        for (i, entry) in entries.enumerated() {
+        for (i, entry) in entries.prefix(8).enumerated() {
             var iconName = ""
             // ウィジェットのメモリ上限対策で180pxへ縮小して保存。
             if let icon = entry.icon,
                let data = AppNextWidgetStore.resizedPNG(icon) {
                 iconName = "icon\(i).png"
-                try? data.write(to: folder.appendingPathComponent(iconName))
+                try? data.write(to: folder.appendingPathComponent(iconName), options: .atomic)
             }
             list.append(["name": entry.name,
                          "bundle": entry.relativeBundlePath ?? "",
                          "icon": iconName])
         }
         if let data = try? JSONSerialization.data(withJSONObject: list) {
-            try? data.write(to: folder.appendingPathComponent("apps.json"))
+            try? data.write(to: folder.appendingPathComponent("apps.json"), options: .atomic)
         }
         WidgetCenter.shared.reloadAllTimelines()
     }
     static func resizedPNG(_ icon: UIImage) -> Data? {
         let side: CGFloat = 180
         let size = CGSize(width: side, height: side)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { _ in
             icon.draw(in: CGRect(origin: .zero, size: size))
         }
@@ -416,7 +455,7 @@ struct AppNextWidgetSettingsView: View {
             } header: {
                 Text("ウィジェットに表示するアプリ（最大8個）")
             } footer: {
-                Text("ホーム画面を長押し→「＋」→AppNextでウィジェットを追加できます。タップでそのアプリを起動します。ゲストアプリ自体のウィジェットはiOSの仕様（pluginkit登録必須）で出せないため、AppNextのウィジェットに並べる形です。")
+                Text("ホーム画面を長押し→「＋」→AppNextでウィジェットを追加できます。タップでそのアプリを起動します。ゲストアプリ自体のウィジェットはiOSの仕様（pluginkit登録必須）で出せないため、AppNextのウィジェットに並べる形です。小・中は4個、大は8個まで。更新後に表示が変わらない場合は、ウィジェットを削除して追加し直してください。")
             }
             if !message.isEmpty {
                 Section { Text(message).font(.footnote).foregroundColor(.secondary) }

@@ -1138,23 +1138,14 @@ static void SSAnisetteProbeStoredServer(void) {
         NSUserDefaults.standardUserDefaults;
     NSString *current =
         [defaults stringForKey:@"menuAnisetteURL"];
-    NSMutableArray<NSString *> *order =
-        [NSMutableArray array];
-    if (SSAnisetteIsKnownHost(
-            [NSURL URLWithString:current].host)) {
-        [order addObject:current];
-    }
-    for (NSString *server in SSAnisetteServers()) {
-        if (![order containsObject:server]) {
-            [order addObject:server];
-        }
-    }
+    NSArray<NSString *> *order = SSAnisetteServers();
     __block void (^probe)(NSUInteger);
     probe = ^(NSUInteger index) {
         if (index >= order.count) {
             SSGrandSlamLogLine(
                 @"anisette-probe result=all-down "
                 @"identity=kept");
+            probe = nil;
             return;
         }
         NSString *server = order[index];
@@ -1163,7 +1154,8 @@ static void SSAnisetteProbeStoredServer(void) {
                 @"/v3/client_info"]];
         NSMutableURLRequest *request =
             [NSMutableURLRequest requestWithURL:url];
-        request.timeoutInterval = 8;
+        request.timeoutInterval = 4;
+        request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         [NSURLProtocol setProperty:@YES
                             forKey:SSGrandSlamForwardedKey
                          inRequest:request];
@@ -1179,11 +1171,13 @@ static void SSAnisetteProbeStoredServer(void) {
                     statusCode];
             }
             NSString *host = url.host;
-            BOOL down = httpStatus >= 500 ||
-                (error && error.code !=
-                    NSURLErrorCancelled &&
-                 error.code !=
-                    NSURLErrorNotConnectedToInternet);
+            id json = data.length && !error && httpStatus == 200
+                ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            BOOL down = ![json isKindOfClass:NSDictionary.class] ||
+                ![json[@"client_info"] isKindOfClass:NSString.class] ||
+                ![json[@"client_info"] length] ||
+                ![json[@"user_agent"] isKindOfClass:NSString.class] ||
+                ![json[@"user_agent"] length];
             SSGrandSlamLogLine([NSString stringWithFormat:
                 @"anisette-probe host=%@ http=%@ error=%@ "
                 @"result=%@",
@@ -1193,12 +1187,18 @@ static void SSAnisetteProbeStoredServer(void) {
                 SSGrandSlamErrorToken(error),
                 down ? @"down" : @"live"]);
             if (down) {
+                if (error && (error.code == NSURLErrorCancelled ||
+                              error.code == NSURLErrorNotConnectedToInternet)) {
+                    probe = nil;
+                    return;
+                }
                 SSAnisetteMarkHostDead(host);
                 probe(index + 1);
                 return;
             }
-            if (!error && httpStatus > 0 &&
-                httpStatus < 500) {
+            probe = nil;
+            if ([[defaults stringForKey:@"menuAnisetteURL"] isEqualToString:current] ||
+                (!current && ![defaults stringForKey:@"menuAnisetteURL"])) {
                 SSAnisetteMarkHostAlive(host);
                 if (![current isEqualToString:server]) {
                     [defaults setObject:server

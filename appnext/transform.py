@@ -281,9 +281,9 @@ private let knownLiveContainers = [
 // probing only livecontainer2/3 never recognized them.
 private let knownLiveContainers = [
     LaunchPriorityLC(scheme: "livecontainer", displayName: "AppNext"),
-    LaunchPriorityLC(scheme: "appnext2", displayName: "AppNext（2）",
+    LaunchPriorityLC(scheme: "appnext2", displayName: "AppNext",
                      aliases: ["livecontainer2"]),
-    LaunchPriorityLC(scheme: "appnext3", displayName: "AppNext（3）",
+    LaunchPriorityLC(scheme: "appnext3", displayName: "AppNext",
                      aliases: ["livecontainer3"])
 ]
 
@@ -364,8 +364,28 @@ private func appNextCanOpen(scheme: String) -> Bool {
     ], 'multi-container recognition')
     replace_in_file(multi, [
         ('                Text(lcName)',
-         '                Text(lcName == "AppNext2" ? "AppNext（2）" : '
-         'lcName == "AppNext3" ? "AppNext（3）" : lcName)', 1),
+         '                AppNextSlotLabel(slot: String(lcName.suffix(1)))', 1),
+        ('                    Text(item.displayName)',
+         '                    AppNextSlotLabel(slot: String(item.scheme.suffix(1)))', 1),
+        ('private struct LaunchPriorityLC:',
+         """struct AppNextSlotLabel: View {
+    let slot: String
+    var body: some View {
+        HStack {
+            Image(uiImage: AppNextIconSource.hostIcon() ?? UIImage())
+                .resizable().frame(width: 32, height: 32).cornerRadius(7)
+                .overlay(alignment: .bottomTrailing) {
+                    if slot == "2" || slot == "3" {
+                        Text(slot).font(.caption2.bold()).foregroundColor(.white)
+                            .frame(width: 15, height: 15).background(Color.blue, in: Circle())
+                    }
+                }
+            Text("AppNext")
+        }
+    }
+}
+
+private struct LaunchPriorityLC:""", 1),
     ], 'multi-container install button label')
     log('  multi-container: appnext2/3 recognized '
         '(livecontainer2/3 kept as legacy aliases)')
@@ -673,11 +693,11 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
                     // built-in store has in the primary container).
                     if let appNext2URL = URL(string: "appnext2://open-url?url=\\(encodedStr)"),
                        UIApplication.shared.canOpenURL(appNext2URL) {
-                        onServerMessage?("JITの取得はAppNext2の内蔵StikDebugで続行されます。")
+                        onServerMessage?("JITの取得はAppNextの内蔵StikDebugで続行されます。")
                         await UIApplication.shared.open(appNext2URL)
                         return false
                     }
-                    onServerMessage?("StikDebugがAppNextにインストールされていません。AppNext2をインストールすると内蔵StikDebugが使えます。")
+                    onServerMessage?("StikDebugがAppNextにインストールされていません。右下に2のバッジがあるAppNextをインストールすると内蔵StikDebugが使えます。")
                     return false
                 }""", 1),
     ], 'builtin stikdebug open/jit fallback')
@@ -1166,6 +1186,22 @@ def step_display_names(tree):
     if os.path.exists(launch):
         text = open(launch, encoding='utf-8').read()
         pairs = [
+            ('Not a livecontainer URL!', 'AppNextのURLではありません。'),
+            ('Not a livecontainer launch URL!', 'AppNextの起動URLではありません。'),
+            ('URLComponents failed to initialize.', '起動URLを読み取れません。'),
+            ('No bundle-name parameter found.', '起動するアプリが指定されていません。'),
+            ('Failed to find AppInfo!', 'アプリ情報が見つかりません。'),
+            ('Failed to load AppInfo!', 'アプリ情報を読み込めません。'),
+            ('unable to construct new url', '起動URLを作成できません。'),
+            ('// sanitize url', 'let intentStart = ProcessInfo.processInfo.systemUptime'),
+            ('let appInfoURL = appBundle.url(forResource: "LCAppInfo", withExtension: "plist")',
+             """let direct = appBundle.bundleURL.appendingPathComponent("LCAppInfo.plist")
+        let appInfoURL = FileManager.default.fileExists(atPath: direct.path)
+            ? direct : appBundle.url(forResource: "LCAppInfo", withExtension: "plist")"""),
+            ('lcSharedDefaults.set(schemeToLaunch, forKey: "LCLaunchExtensionScheme")',
+             """lcSharedDefaults.set(intentStart, forKey: "AppNextIntentStart")
+            NSLog("[AppNext] 起動準備 %.2f ms", (ProcessInfo.processInfo.systemUptime - intentStart) * 1000)
+            lcSharedDefaults.set(schemeToLaunch, forKey: "LCLaunchExtensionScheme")"""),
             ('static var title: LocalizedStringResource { "Launch App" }',
              'static var title: LocalizedStringResource { "アプリを起動" }'),
             ('@Parameter(title: "Launch URL")',
@@ -1827,6 +1863,9 @@ def step_grandslam_identity(tree, hostsign_dir):
          'void SSGrandSlamAuthRepair(NSString *kind);\n'
          'static NSString *SSFriendlyAuthError(NSString *text) {', 1),
         ('    if ([lower containsString:@"-1001"] ||',
+         '    if ([lower containsString:@"-1005"] || [lower containsString:@"network connection was lost"] || [lower containsString:@"ネットワーク接続が切れ"]) {\n'
+         '        return @"認証中に通信が切れました。パスワードを再入力せず、Wi-Fiを確認してください。接続が安定するまでサインインを繰り返さないでください。";\n'
+         '    }\n'
          '    if ([lower containsString:@"-20970"]) {\n'
          '        SSGrandSlamFailureResetOnce();\n'
          '        return @"サインインに失敗しました（-20970）。パスワードが違う場合もありますが、Apple側の確認で弾かれることもあります。設定を修復したので、少し待ってからもう一度だけ試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
@@ -2150,6 +2189,27 @@ def main():
     step_widget(args.tree, args.hostsign)
     step_siriguard(args.tree, args.hostsign)
     step_share_links(args.tree, fail, log)
+    replace_in_file(os.path.join(args.tree, 'LiveContainerSwiftUI', 'App', 'AppDelegate.swift'), [
+        ('import UIKit', 'import UIKit\nimport UserNotifications', 1),
+        ('        application.shortcutItems = nil',
+         '        UNUserNotificationCenter.current().delegate = AppNextNotificationDelegate.shared\n        application.shortcutItems = nil', 1),
+    ], 'early notification delegate')
+    replace_in_file(os.path.join(args.tree, 'LiveContainer', 'LCBootstrap.m'), [
+        ('static int (*appMain)', 'static double appNextIntentStart;\nstatic int (*appMain)', 1),
+        ('        selectedApp = selectedAppFromLaunchExtension;',
+         """        selectedApp = selectedAppFromLaunchExtension;
+        if (![selectedApp isEqualToString:@"builtinSideStore"]) {
+            appNextIntentStart = [lcSharedDefaults doubleForKey:@"AppNextIntentStart"];
+        }
+        [lcSharedDefaults removeObjectForKey:@"AppNextIntentStart"];""", 1),
+        ('    NSLog(@"[LCBootstrap] jumping to main %p", appMain);',
+         """    if (appNextIntentStart > 0) {
+        double elapsed = NSProcessInfo.processInfo.systemUptime - appNextIntentStart;
+        if (elapsed > 0 && elapsed < 120)
+            NSLog(@"[AppNext] ショートカットからゲスト開始まで %.2f ms", elapsed * 1000);
+    }
+    NSLog(@"[LCBootstrap] jumping to main %p", appMain);""", 1),
+    ], 'intent to guest main timing')
     step_display_names(args.tree)
     step_xcstrings(args.tree)
     step_infoplist_strings(args.tree)

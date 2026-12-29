@@ -133,10 +133,7 @@ static void AppNextAssertCenterBundleId(UNUserNotificationCenter *center) {
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
-    AppNextNotificationLog([NSString stringWithFormat:
-        @"前面表示: %@ / %@",
-        notification.request.content.title ?: @"",
-        notification.request.content.body ?: @""]);
+    AppNextNotificationLog(@"前面表示を要求");
     completionHandler(UNNotificationPresentationOptionBanner |
                       UNNotificationPresentationOptionSound |
                       UNNotificationPresentationOptionBadge |
@@ -198,21 +195,17 @@ static void hook_addNotificationRequest(id self, SEL cmd,
         return;
     }
     AppNextAssertCenterBundleId(self);
+    UNUserNotificationCenter *center = self;
+    if (!center.delegate) center.delegate = nil; // hook_setDelegate installs the retained proxy
     UNNotificationRequest *forwarded = request;
     @try {
         forwarded = AppNextForwardedRequest(request);
     } @catch (NSException *e) {
         forwarded = request;
     }
-    NSString *title = forwarded.content.title ?: @"";
-    NSString *body = forwarded.content.body ?: @"";
     orig_addNotificationRequest(self, cmd, forwarded, ^(NSError *error) {
-        AppNextNotificationLog([NSString stringWithFormat:
-            @"転送%@: %@ / %@%@",
-            error ? @"失敗" : @"登録",
-            title, body,
-            error ? [NSString stringWithFormat:@"（%@）",
-                        error.localizedDescription ?: @""] : @""]);
+        AppNextNotificationLog(error ? [NSString stringWithFormat:
+            @"転送失敗（%ld）", (long)error.code] : @"転送登録");
         if (completion) completion(error);
     });
 }
@@ -238,7 +231,7 @@ static void hook_requestAuthorization(id self, SEL cmd,
 
 static void hook_setDelegate(id self, SEL cmd,
                              id<UNUserNotificationCenterDelegate> delegate) {
-    if (!AppNextIsGuest() || !delegate ||
+    if (!AppNextIsGuest() || !AppNextNotificationForwardEnabled() ||
         [delegate isKindOfClass:AppNextNotificationDelegateProxy.class]) {
         orig_setDelegate(self, cmd, delegate);
         return;
@@ -283,11 +276,7 @@ static void AppNextForwardLegacy(UILocalNotification *notification, BOOL immedia
         orig_addNotificationRequest(center,
             @selector(addNotificationRequest:withCompletionHandler:),
             request, ^(NSError *error) {
-                AppNextNotificationLog([NSString stringWithFormat:
-                    @"旧形式転送%@: %@%@",
-                    error ? @"失敗" : @"登録", alertBody,
-                    error ? [NSString stringWithFormat:@"（%@）",
-                                error.localizedDescription ?: @""] : @""]);
+                AppNextNotificationLog(error ? @"旧形式転送失敗" : @"旧形式転送登録");
             });
     } @catch (NSException *e) {
     }

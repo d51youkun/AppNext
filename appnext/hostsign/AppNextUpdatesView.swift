@@ -29,17 +29,17 @@ struct AppNextUpdatesView: View {
     /// com.kdt.livecontainer2 / 3. The source's AppNext entry
     /// (com.kdt.livecontainer) must match them too; matching
     /// only guest apps left AppNext2 unrecognized for updates.
-    private static var hostContainerName: String {
+    private static var hostSlot: String? {
         let bundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         if bundleID.hasPrefix("com.kdt.appnext2")
             || bundleID.hasPrefix("com.kdt.livecontainer2") {
-            return "AppNext（2）"
+            return "2"
         }
         if bundleID.hasPrefix("com.kdt.appnext3")
             || bundleID.hasPrefix("com.kdt.livecontainer3") {
-            return "AppNext（3）"
+            return "3"
         }
-        return "AppNext"
+        return nil
     }
 
     /// インストール済みアプリ（ゲスト＋本体）を小文字Bundle IDで引ける形に。
@@ -189,10 +189,17 @@ struct AppNextUpdatesView: View {
                                 }
                                 .frame(width: 52, height: 52)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(alignment: .bottomTrailing) {
+                                    if item.app.bundleIdentifier == "com.kdt.livecontainer",
+                                       let slot = Self.hostSlot {
+                                        Text(slot).font(.caption.bold()).foregroundColor(.white)
+                                            .frame(width: 19, height: 19).background(Color.blue, in: Circle())
+                                    }
+                                }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.app.bundleIdentifier
                                          == "com.kdt.livecontainer"
-                                         ? Self.hostContainerName
+                                         ? "AppNext"
                                          : item.app.name).font(.headline)
                                     Text("\(item.installedVersion) → \(item.app.latestVersion?.version ?? "")")
                                         .font(.subheadline).foregroundStyle(.secondary)
