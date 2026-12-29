@@ -791,6 +791,20 @@ def main():
                    b'serial=placeholder'):
         check(f'grandslam 1.6.5 trace {needle.decode()}',
               needle in support)
+    # 1.6.5: every known Apple ID sign-in/session error
+    # gets auto-repair + Japanese guidance.
+    for needle in (b'SSGrandSlamAuthRepair',
+                   b'AppNextAuthRepairCount-',
+                   b'token-cleared+reseed',
+                   b'anisette-rotate',
+                   b'guidance-only'):
+        check(f'auth repair trace {needle.decode()}',
+              needle in support)
+    for text in ('-45063', 'ロック', '2ファクタ認証',
+                 '401', 'anisette'):
+        check(f'auth guidance trace {text}',
+              text.encode('utf-8') in support
+              or text.encode('utf-16-le') in support)
     # 1.6.4: NSURLProtocol interception with the complete
     # Xcode identity, modernised client-info and the
     # diagnostic log in the store process.
