@@ -49,6 +49,42 @@ enum AppNextContainerNames {
         return uniqueName(base: appName, taken: existing)
     }
 
+    // MARK: - builtin store folder (1.6.6)
+
+    /// 内蔵ストアのホームフォルダは従来 Documents/SideStore で、
+    /// ファイルアプリにそのまま見えていた。AppNextStore へ改名し、
+    /// 既存データ（ログイン状態・ペアリング等）はそのまま引き継ぐ。
+    /// 両方ある場合は既存 AppNextStore を優先し、旧フォルダは
+    /// データを消さないよう残す。冪等。
+    private static func migrateBuiltinStoreFolder(fm: FileManager) {
+        for docRoot in [LCPath.docPath, LCPath.lcGroupDocPath] {
+            let oldURL = docRoot.appendingPathComponent("SideStore")
+            let newURL = docRoot.appendingPathComponent("AppNextStore")
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: oldURL.path,
+                                isDirectory: &isDir),
+                  isDir.boolValue,
+                  !fm.fileExists(atPath: newURL.path) else { continue }
+            do {
+                try fm.moveItem(at: oldURL, to: newURL)
+                NSLog("[AppNext] 内蔵ストアフォルダ改名: SideStore -> AppNextStore")
+            } catch {
+                NSLog("[AppNext] 内蔵ストアフォルダ改名失敗: \(error)")
+            }
+        }
+        // マルチタスク起動用に覚えた旧パスも追随させる。
+        for defaults in [UserDefaults.standard,
+                         LCUtils.appGroupUserDefault] {
+            if let path = defaults.string(
+                forKey: "specifiedSideStoreContainerPath"),
+               path.hasSuffix("/SideStore") {
+                defaults.set(String(path.dropLast("SideStore".count))
+                             + "AppNextStore",
+                             forKey: "specifiedSideStoreContainerPath")
+            }
+        }
+    }
+
     // MARK: - migration
 
     private struct Job {
@@ -62,6 +98,7 @@ enum AppNextContainerNames {
 
     static func migrateIfNeeded() {
         let fm = FileManager.default
+        migrateBuiltinStoreFolder(fm: fm)
         var roots: [(bundle: URL, data: URL)] = [
             (LCPath.bundlePath, LCPath.dataPath)
         ]
@@ -100,9 +137,10 @@ enum AppNextContainerNames {
                 guard isUUIDName(folder), c["bookmarkData"] == nil
                 else { continue }
                 let custom = c["name"] as? String
-                let base = (custom != nil && custom != folder
+                var base = (custom != nil && custom != folder
                             && !isUUIDName(custom!))
                     ? custom! : display
+                if base == "SideStore" { base = "AppNextStore" }
                 jobs.append(Job(bundleURL: bundleURL,
                                 dataRoot: dataRoot,
                                 oldName: folder, baseName: base,
