@@ -78,6 +78,19 @@
 // for a while, and a successful fallback becomes the
 // stored server so later attempts start on a live one.
 // The ADI identity is never touched by a server switch.
+//
+// 1.6.8: the 1.6.7 device log shows that fallback working
+// for /v3/client_info, then startMachineProvisioning
+// returning spim, then /v3/provisioning_session answering
+// HTTP 101 -- that endpoint is a WebSocket upgrade, and
+// forwarding it through an NSURLProtocol data task hands
+// the client a plain 101 response instead of an upgraded
+// connection, so provisioning dies as "network connection
+// lost" and retries from lookup. WebSocket requests are
+// therefore never intercepted (native passthrough); to
+// keep the native session aimed at a live server, the
+// stored server is health-probed at hook install and
+// switched before sign-in starts if it answers 5xx.
 
 static NSString *const SSGrandSlamForwardedKey =
     @"AppNextGrandSlamForwarded";
@@ -610,6 +623,42 @@ static NSString *SSGrandSlamResponseSummary(NSData *data) {
         !SSAnisetteIsKnownHost(host)) {
         return NO;
     }
+    // 1.6.8: never intercept a WebSocket upgrade. The
+    // anisette provisioning session (/v3/provisioning_session)
+    // answers HTTP 101 and then speaks WebSocket frames;
+    // an NSURLProtocol data task cannot hand that upgraded
+    // connection to the client, so claiming it cuts the
+    // connection ("network connection lost" on device).
+    // Native passthrough lets NSURLSessionWebSocketTask
+    // own the upgrade. Logged (deduplicated) so the stage
+    // is visible in the diagnostic log.
+    NSString *upgrade = [request
+        valueForHTTPHeaderField:@"Upgrade"].lowercaseString;
+    if ([request.URL.path hasSuffix:
+            @"/provisioning_session"] ||
+        [upgrade containsString:@"websocket"] ||
+        [request valueForHTTPHeaderField:
+            @"Sec-WebSocket-Key"].length) {
+        static NSTimeInterval lastLogAt = 0;
+        static NSString *lastLogHost = nil;
+        NSTimeInterval now =
+            NSDate.date.timeIntervalSince1970;
+        @synchronized (AppNextGrandSlamProtocol.class) {
+            if (now - lastLogAt > 2 ||
+                ![lastLogHost isEqualToString:host]) {
+                lastLogAt = now;
+                lastLogHost = host;
+                SSGrandSlamLogLine([NSString
+                    stringWithFormat:
+                    @"anisette-ws host=%@ path=%@ "
+                    @"websocket-passthrough=native",
+                    SSGrandSlamLogToken(host, 64),
+                    SSGrandSlamLogToken(request.URL.path,
+                                        128)]);
+            }
+        }
+        return NO;
+    }
     // Requests this protocol forwards itself are tagged so
     // they are not intercepted again.
     return [NSURLProtocol propertyForKey:SSGrandSlamForwardedKey
@@ -1076,6 +1125,98 @@ void SSGrandSlamAuthRepair(NSString *kind) {
         kind, action, (long)(count + 1)]);
 }
 
+// 1.6.8: probe the stored anisette server before sign-in
+// starts. The provisioning WebSocket is native (above) and
+// cannot fall back mid-attempt, and the anisette client
+// captures its base URL when an attempt begins, so a dead
+// stored server must be swapped out up front. Probes
+// /v3/client_info on each known server in priority order
+// (stored first), marks 5xx hosts dead, and stores the
+// first live one. Identity is never touched.
+static void SSAnisetteProbeStoredServer(void) {
+    NSUserDefaults *defaults =
+        NSUserDefaults.standardUserDefaults;
+    NSString *current =
+        [defaults stringForKey:@"menuAnisetteURL"];
+    NSMutableArray<NSString *> *order =
+        [NSMutableArray array];
+    if (SSAnisetteIsKnownHost(
+            [NSURL URLWithString:current].host)) {
+        [order addObject:current];
+    }
+    for (NSString *server in SSAnisetteServers()) {
+        if (![order containsObject:server]) {
+            [order addObject:server];
+        }
+    }
+    __block void (^probe)(NSUInteger);
+    probe = ^(NSUInteger index) {
+        if (index >= order.count) {
+            SSGrandSlamLogLine(
+                @"anisette-probe result=all-down "
+                @"identity=kept");
+            return;
+        }
+        NSString *server = order[index];
+        NSURL *url = [NSURL URLWithString:
+            [server stringByAppendingString:
+                @"/v3/client_info"]];
+        NSMutableURLRequest *request =
+            [NSMutableURLRequest requestWithURL:url];
+        request.timeoutInterval = 8;
+        [NSURLProtocol setProperty:@YES
+                            forKey:SSGrandSlamForwardedKey
+                         inRequest:request];
+        [[[NSURLSession sharedSession]
+            dataTaskWithRequest:request
+            completionHandler:^(NSData *data,
+                                NSURLResponse *response,
+                                NSError *error) {
+            NSInteger httpStatus = 0;
+            if ([response isKindOfClass:
+                    NSHTTPURLResponse.class]) {
+                httpStatus = [(NSHTTPURLResponse *)response
+                    statusCode];
+            }
+            NSString *host = url.host;
+            BOOL down = httpStatus >= 500 ||
+                (error && error.code !=
+                    NSURLErrorCancelled &&
+                 error.code !=
+                    NSURLErrorNotConnectedToInternet);
+            SSGrandSlamLogLine([NSString stringWithFormat:
+                @"anisette-probe host=%@ http=%@ error=%@ "
+                @"result=%@",
+                SSGrandSlamLogToken(host, 64),
+                httpStatus ? [NSString stringWithFormat:
+                    @"%ld", (long)httpStatus] : @"-",
+                SSGrandSlamErrorToken(error),
+                down ? @"down" : @"live"]);
+            if (down) {
+                SSAnisetteMarkHostDead(host);
+                probe(index + 1);
+                return;
+            }
+            if (!error && httpStatus > 0 &&
+                httpStatus < 500) {
+                SSAnisetteMarkHostAlive(host);
+                if (![current isEqualToString:server]) {
+                    [defaults setObject:server
+                                 forKey:@"menuAnisetteURL"];
+                    [defaults synchronize];
+                    SSGrandSlamLogLine([NSString
+                        stringWithFormat:
+                        @"repair kind=anisette "
+                        @"action=anisette-probe-switch "
+                        @"host=%@ identity=kept",
+                        SSGrandSlamLogToken(host, 64)]);
+                }
+            }
+        }] resume];
+    };
+    probe(0);
+}
+
 void SSInstallGrandSlamIdentityHook(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -1103,6 +1244,7 @@ void SSInstallGrandSlamIdentityHook(void) {
         swizzle(NSURLSession.class,
             @selector(uploadTaskWithRequest:fromData:),
             @selector(hook_uploadTaskWithRequest:fromData:));
+        SSAnisetteProbeStoredServer();
         NSLog(@"[AppNext] GrandSlam Xcode-identity protocol "
               @"installed (NSURLProtocol + configuration / "
               @"dataTask hooks, capp/cbid/SRL, modern "
