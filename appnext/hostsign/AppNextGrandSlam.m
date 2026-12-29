@@ -48,11 +48,30 @@
 // client-info and the placeholder serial, and a -29004
 // rebuilds the identity (adi.pb + identifier) instead of
 // keeping a refused one.
+//
+// 1.6.6: the 1.6.5 device log shows the failure moved
+// before SRP init entirely: only GsService2/lookup and
+// MidService/startMachineProvisioning ran (all HTTP 200,
+// no Status.ec), never a GsService2 POST, and the store
+// reported an invalid response. That is the anisette
+// provisioning exchange, whose requests are composed by
+// the anisette server (v3) and forwarded verbatim; this
+// hook was rewriting their bodies (cpd capp/cbid/serial)
+// and identity headers, so Apple's provisioning reply no
+// longer matched what the server/client expected and
+// parsing failed before finishMachineProvisioning.
+// Identity injection is therefore scoped to the SRP
+// endpoint (POST /grandslam/GsService2) only; lookup and
+// MidService provisioning pass through byte-for-byte and
+// are only logged (with response size / plist key names,
+// never values, so the next failure names its stage).
 
 static NSString *const SSGrandSlamForwardedKey =
     @"AppNextGrandSlamForwarded";
 static NSString *const SSGrandSlamAppliedKey =
     @"AppNextGrandSlamIdentityApplied";
+static NSString *const SSGrandSlamLoggedKey =
+    @"AppNextGrandSlamRequestLogged";
 static NSString *const SSGrandSlamModernClientInfo =
     @"<MacBookPro17,1> <Mac OS X;26.2.2;25C56> "
     @"<com.apple.AuthKit/1 (com.apple.akd/1.0)>";
@@ -219,19 +238,68 @@ static NSData *SSGrandSlamDrainStream(NSInputStream *stream) {
     return data;
 }
 
+// Only the SRP endpoint gets identity injection. The URL
+// bag lookup and the MidService provisioning exchange are
+// composed by the anisette server and must reach Apple
+// exactly as issued (1.6.6, see header comment).
+static BOOL SSGrandSlamIsSRPRequest(NSURLRequest *request) {
+    return [request.URL.path isEqualToString:
+        @"/grandslam/GsService2"];
+}
+
+static void SSGrandSlamLogRequest(NSURLRequest *request,
+                                  NSString *operation,
+                                  BOOL cappPresent,
+                                  BOOL modernized,
+                                  BOOL passthrough) {
+    NSUserDefaults *defaults =
+        NSUserDefaults.standardUserDefaults;
+    NSString *anisetteHost = [NSURL URLWithString:
+        [defaults stringForKey:@"menuAnisetteURL"]].host;
+    NSString *serial = SSGrandSlamValidSerial(
+        [request valueForHTTPHeaderField:@"X-Apple-I-SRL-NO"]);
+    SSGrandSlamLogLine([NSString stringWithFormat:
+        @"req method=%@ path=%@ o=%@ capp=%@ modernized=%@ "
+        @"passthrough=%@ ci=%@ serial=%@ anisette=%@ seed=%ld",
+        SSGrandSlamLogToken(request.HTTPMethod, 16),
+        SSGrandSlamLogToken(request.URL.path, 128),
+        SSGrandSlamLogToken(operation, 32),
+        cappPresent ? @"yes" : @"no",
+        modernized ? @"yes" : @"no",
+        passthrough ? @"yes" : @"no",
+        [[request valueForHTTPHeaderField:
+            @"X-MMe-Client-Info"] isEqualToString:
+            SSGrandSlamModernClientInfo]
+            ? @"modern" : @"other",
+        [serial isEqualToString:SSGrandSlamDefaultSerial]
+            ? @"placeholder" : (serial ? @"present" : @"none"),
+        SSGrandSlamLogToken(anisetteHost, 64),
+        (long)[defaults integerForKey:
+            @"AppNextAnisetteSeedVersion"]]);
+}
+
 static NSURLRequest *SSGrandSlamIdentityRequestInternal(
         NSURLRequest *request, BOOL logRequest) {
     NSString *host = request.URL.host.lowercaseString;
     if (![host isEqualToString:@"gsa.apple.com"]) return request;
-    // Requests already injected (or forwarded by the
-    // protocol itself through the swizzled sharedSession
-    // entry point) must not log a second request line.
-    BOOL alreadyApplied =
-        [NSURLProtocol propertyForKey:SSGrandSlamAppliedKey
-                            inRequest:request] != nil ||
-        [NSURLProtocol propertyForKey:SSGrandSlamForwardedKey
+    BOOL alreadyLogged =
+        [NSURLProtocol propertyForKey:SSGrandSlamLoggedKey
                             inRequest:request] != nil;
     NSMutableURLRequest *mutable = [request mutableCopy];
+
+    if (!SSGrandSlamIsSRPRequest(request)) {
+        // Lookup / provisioning: byte-for-byte passthrough.
+        [NSURLProtocol setProperty:@YES
+                            forKey:SSGrandSlamAppliedKey
+                         inRequest:mutable];
+        if (logRequest && !alreadyLogged) {
+            [NSURLProtocol setProperty:@YES
+                                forKey:SSGrandSlamLoggedKey
+                             inRequest:mutable];
+            SSGrandSlamLogRequest(mutable, nil, NO, NO, YES);
+        }
+        return mutable;
+    }
 
     // Body: materialise a stream body so cpd can be edited.
     NSData *body = mutable.HTTPBody;
@@ -313,8 +381,8 @@ static NSURLRequest *SSGrandSlamIdentityRequestInternal(
     [mutable setValue:serial
         forHTTPHeaderField:@"X-Apple-I-SRL-NO"];
 
-    // Modernise the anisette labels on GSA requests only;
-    // the provisioning seed values stay as they are.
+    // Modernise the anisette labels on the SRP request only;
+    // provisioning keeps the server-issued labels.
     BOOL modernized = NO;
     NSString *clientInfo =
         [mutable valueForHTTPHeaderField:@"X-MMe-Client-Info"];
@@ -340,33 +408,12 @@ static NSURLRequest *SSGrandSlamIdentityRequestInternal(
     [NSURLProtocol setProperty:@YES
                         forKey:SSGrandSlamAppliedKey
                      inRequest:mutable];
-    if (logRequest && !alreadyApplied) {
-        // Environment summary for -29004 diagnosis: which
-        // client-info label went out, whether the serial is
-        // the placeholder or a real one (value itself is
-        // never logged), where anisette data comes from and
-        // which seed generation applied it.
-        NSUserDefaults *defaults =
-            NSUserDefaults.standardUserDefaults;
-        NSString *anisetteHost = [NSURL URLWithString:
-            [defaults stringForKey:@"menuAnisetteURL"]].host;
-        SSGrandSlamLogLine([NSString stringWithFormat:
-            @"req method=%@ path=%@ o=%@ capp=%@ modernized=%@ "
-            @"ci=%@ serial=%@ anisette=%@ seed=%ld",
-            SSGrandSlamLogToken(mutable.HTTPMethod, 16),
-            SSGrandSlamLogToken(mutable.URL.path, 128),
-            SSGrandSlamLogToken(operation, 32),
-            cappPresent ? @"yes" : @"no",
-            modernized ? @"yes" : @"no",
-            [[mutable valueForHTTPHeaderField:
-                @"X-MMe-Client-Info"] isEqualToString:
-                SSGrandSlamModernClientInfo]
-                ? @"modern" : @"other",
-            [serial isEqualToString:SSGrandSlamDefaultSerial]
-                ? @"placeholder" : @"present",
-            SSGrandSlamLogToken(anisetteHost, 64),
-            (long)[defaults integerForKey:
-                @"AppNextAnisetteSeedVersion"]]);
+    if (logRequest && !alreadyLogged) {
+        [NSURLProtocol setProperty:@YES
+                            forKey:SSGrandSlamLoggedKey
+                         inRequest:mutable];
+        SSGrandSlamLogRequest(mutable, operation, cappPresent,
+                              modernized, NO);
     }
     return mutable;
 }
@@ -392,6 +439,58 @@ static NSString *SSGrandSlamStatusField(NSData *data,
     }
     if ([value isKindOfClass:NSString.class]) return value;
     return nil;
+}
+
+// Response shape for stage diagnosis: size and plist key
+// names only (top level + Response), plus which
+// provisioning blobs are present. Values are never logged.
+static NSString *SSGrandSlamResponseSummary(NSData *data) {
+    if (!data.length) return @"bytes=0 keys=- respkeys=-";
+    id plist = [NSPropertyListSerialization
+        propertyListWithData:data options:0 format:nil
+        error:nil];
+    if (![plist isKindOfClass:NSDictionary.class]) {
+        return [NSString stringWithFormat:
+            @"bytes=%lu keys=nonplist respkeys=-",
+            (unsigned long)data.length];
+    }
+    NSDictionary *dict = plist;
+    NSMutableArray *keys = [NSMutableArray array];
+    for (id key in dict.allKeys) {
+        if ([key isKindOfClass:NSString.class]) {
+            [keys addObject:SSGrandSlamLogToken(key, 32)];
+        }
+        if (keys.count >= 8) break;
+    }
+    NSString *respKeys = @"-";
+    id response = dict[@"Response"];
+    if ([response isKindOfClass:NSDictionary.class]) {
+        NSMutableArray *inner = [NSMutableArray array];
+        for (id key in [(NSDictionary *)response allKeys]) {
+            if ([key isKindOfClass:NSString.class]) {
+                [inner addObject:SSGrandSlamLogToken(key, 32)];
+            }
+            if (inner.count >= 8) break;
+        }
+        if (inner.count) {
+            respKeys = [inner componentsJoinedByString:@","];
+        }
+    }
+    return [NSString stringWithFormat:
+        @"bytes=%lu keys=%@ respkeys=%@ spim=%@ ptm=%@ tk=%@",
+        (unsigned long)data.length,
+        keys.count ? [keys componentsJoinedByString:@","]
+                   : @"-",
+        respKeys,
+        dict[@"spim"] ||
+            ([response isKindOfClass:NSDictionary.class] &&
+             response[@"spim"]) ? @"yes" : @"no",
+        dict[@"ptm"] ||
+            ([response isKindOfClass:NSDictionary.class] &&
+             response[@"ptm"]) ? @"yes" : @"no",
+        dict[@"tk"] ||
+            ([response isKindOfClass:NSDictionary.class] &&
+             response[@"tk"]) ? @"yes" : @"no"];
 }
 
 // MARK: - NSURLProtocol interception
@@ -450,7 +549,7 @@ static NSString *SSGrandSlamStatusField(NSData *data,
         }
         SSGrandSlamLogLine([NSString stringWithFormat:
             @"resp method=%@ path=%@ http=%@ ec=%@ hsc=%@ "
-            @"error=%@",
+            @"%@ error=%@",
             method, path,
             httpStatus ? [NSString stringWithFormat:@"%ld",
                 (long)httpStatus] : @"-",
@@ -458,6 +557,7 @@ static NSString *SSGrandSlamStatusField(NSData *data,
                 SSGrandSlamStatusField(data, @"ec"), 16),
             SSGrandSlamLogToken(
                 SSGrandSlamStatusField(data, @"hsc"), 16),
+            SSGrandSlamResponseSummary(data),
             SSGrandSlamErrorToken(error)]);
         self.forwardTask = nil;
         BOOL stopped;
@@ -539,13 +639,13 @@ static void SSGrandSlamInsertProtocol(
     completionHandler:(void (^)(NSData *, NSURLResponse *,
                                 NSError *))completionHandler {
     return [self hook_dataTaskWithRequest:
-        SSGrandSlamIdentityRequest(request)
+        SSGrandSlamIdentityRequestInternal(request, NO)
         completionHandler:completionHandler];
 }
 
 - (NSURLSessionDataTask *)hook_dataTaskWithRequest:(NSURLRequest *)request {
     return [self hook_dataTaskWithRequest:
-        SSGrandSlamIdentityRequest(request)];
+        SSGrandSlamIdentityRequestInternal(request, NO)];
 }
 
 - (NSURLSessionUploadTask *)hook_uploadTaskWithRequest:(NSURLRequest *)request
@@ -553,14 +653,14 @@ static void SSGrandSlamInsertProtocol(
     completionHandler:(void (^)(NSData *, NSURLResponse *,
                                 NSError *))completionHandler {
     return [self hook_uploadTaskWithRequest:
-        SSGrandSlamIdentityRequest(request)
+        SSGrandSlamIdentityRequestInternal(request, NO)
         fromData:bodyData completionHandler:completionHandler];
 }
 
 - (NSURLSessionUploadTask *)hook_uploadTaskWithRequest:(NSURLRequest *)request
     fromData:(NSData *)bodyData {
     return [self hook_uploadTaskWithRequest:
-        SSGrandSlamIdentityRequest(request) fromData:bodyData];
+        SSGrandSlamIdentityRequestInternal(request, NO) fromData:bodyData];
 }
 
 @end
@@ -706,7 +806,8 @@ void SSGrandSlamAuthRepair(NSString *kind) {
         SSGrandSlamSeedAnisetteSettings(defaults);
         SSKeychainWrite(@"appleIDXcodeToken", nil);
         action = @"token-cleared+reseed";
-    } else if ([kind isEqualToString:@"anisette"]) {
+    } else if ([kind isEqualToString:@"anisette"] ||
+               [kind isEqualToString:@"invalidresponse"]) {
         NSString *current = [defaults
             stringForKey:@"menuAnisetteURL"];
         NSArray<NSString *> *servers = @[
@@ -720,7 +821,7 @@ void SSGrandSlamAuthRepair(NSString *kind) {
         SSGrandSlamSeedAnisetteSettings(defaults);
         [defaults setObject:next forKey:@"menuAnisetteURL"];
         action = [NSString stringWithFormat:
-            @"anisette-rotate host=%@",
+            @"anisette-rotate host=%@ invalid-response-repair",
             [NSURL URLWithString:next].host];
     } else if ([kind isEqualToString:@"locked"] ||
                [kind isEqualToString:@"twofactor"]) {
