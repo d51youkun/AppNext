@@ -266,9 +266,11 @@ final class AppNextSignEngine: ObservableObject {
     private let keychainService = "com.kdt.livecontainer.appnextsign"
     // Primary first; the public anisette servers are flaky
     // (empty replies / timeouts), so fall through the list.
+    // 1.6.7: live server first (2026-12-29 both
+    // sidestore.io hosts answered 502, mac-ani 200).
     private let anisetteServers = [
-        "https://new.ani.sidestore.io",
         "https://mac-ani.jkcoxson.com",
+        "https://new.ani.sidestore.io",
         "https://ani.sidestore.io",
     ]
     private let xcodeVersion = "26.0 (26A242)"
