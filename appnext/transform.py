@@ -1817,6 +1817,7 @@ def step_grandslam_identity(tree, hostsign_dir):
         ('static NSString *SSFriendlyAuthError(NSString *text) {',
          'void SSGrandSlamFailureResetOnce(void);\n'
          'void SSGrandSlamEnvironmentReset(void);\n'
+         'void SSGrandSlamAuthRepair(NSString *kind);\n'
          'static NSString *SSFriendlyAuthError(NSString *text) {', 1),
         ('    if ([lower containsString:@"-1001"] ||',
          '    if ([lower containsString:@"-20970"]) {\n'
@@ -1827,8 +1828,40 @@ def step_grandslam_identity(tree, hostsign_dir):
          '        SSGrandSlamEnvironmentReset();\n'
          '        return @"Apple側の環境確認で弾かれました（-29004）。端末の識別情報を作り直したので、少し待ってからもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
          '    }\n'
+         '    if ([lower containsString:@"-45063"] ||\n        [lower containsString:@"adi provisioning"] ||\n        [lower containsString:@"anisette data is invalid"]) {\n'
+         '        SSGrandSlamAuthRepair(@"adi");\n'
+         '        return @"Appleの端末確認（ADI）で弾かれました（-45063）。端末の識別情報を作り直したので、少し待ってからもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"account is locked"] ||\n        [lower containsString:@"account has been locked"] ||\n        [lower containsString:@"account is disabled"] ||\n        [lower containsString:@"account has been disabled"] ||\n        [lower containsString:@"locked for security"]) {\n'
+         '        SSGrandSlamAuthRepair(@"locked");\n'
+         '        return @"Apple IDがロックされている可能性があります。繰り返し試すと悪化するので、ここでは試さず、Apple公式の「パスワードをお忘れですか」（iforgot.apple.com）でロック解除してから、もう一度だけサインインしてください。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"two-factor"] ||\n        [lower containsString:@"two factor"] ||\n        [lower containsString:@"verification code"] ||\n        [lower containsString:@"trusted device"] ||\n        [lower containsString:@"enter the code"]) {\n'
+         '        SSGrandSlamAuthRepair(@"twofactor");\n'
+         '        return @"2ファクタ認証が必要です。信頼済み端末に表示された6桁コードを入力してください。届かない場合は少し待ってから1回だけ再送し、コードを繰り返し入力しないでください。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"401"] ||\n        [lower containsString:@"unauthorized"] ||\n        [lower containsString:@"ptm"] ||\n        [lower containsString:@"invalid token"]) {\n'
+         '        SSGrandSlamAuthRepair(@"ptm401");\n'
+         '        return @"Appleのセッションが古くなっていました（401）。古いセッションを消して修復したので、もう一度だけサインインを試してください（証明書はそのまま使われます）。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"session has expired"] ||\n        [lower containsString:@"session expired"] ||\n        [lower containsString:@"token has expired"] ||\n        [lower containsString:@"token expired"] ||\n        [lower containsString:@"please sign in again"]) {\n'
+         '        SSGrandSlamAuthRepair(@"session");\n'
+         '        return @"セッションが切れました。古いセッションを消して修復したので、設定からApple IDでもう一度だけサインインしてください（証明書はそのまま使われます）。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"spim"] ||\n        [lower containsString:@"502"] ||\n        [lower containsString:@"504"] ||\n        [lower containsString:@"429"] ||\n        [lower containsString:@"too many requests"] ||\n        [lower containsString:@"service unavailable"] ||\n        [lower containsString:@"internal server error"]) {\n'
+         '        SSGrandSlamAuthRepair(@"spim503");\n'
+         '        return @"Appleのサインインサーバーが混み合っているか応答していません。少し待ってから、もう一度だけ試してください。繰り返し試さないでください。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"anisette"] ||\n        [lower containsString:@"ani.sidestore"] ||\n        [lower containsString:@"jkcoxson"]) {\n'
+         '        SSGrandSlamAuthRepair(@"anisette");\n'
+         '        return @"認証補助サーバー（anisette）に届きませんでした。別のサーバーへ切り替えたので、少し待ってからもう一度だけサインインを試してください。";\n'
+         '    }\n'
+         '    if ([lower containsString:@"-1009"] ||\n        [lower containsString:@"not connected to the internet"] ||\n        [lower containsString:@"offline"] ||\n        [lower containsString:@"-1003"] ||\n        [lower containsString:@"cannot find host"] ||\n        [lower containsString:@"-1004"] ||\n        [lower containsString:@"could not connect"] ||\n        [lower containsString:@"-1200"] ||\n        [lower containsString:@"secure connection"] ||\n        [lower containsString:@"ssl"] ||\n        [lower containsString:@"tls"]) {\n'
+         '        SSGrandSlamAuthRepair(@"network");\n'
+         '        return @"ネットワークに届きませんでした。Wi-Fi接続を確認して、少し待ってからもう一度だけ試してください。VPNがオンの場合はオフでも試せます。";\n'
+         '    }\n'
          '    if ([lower containsString:@"-1001"] ||', 1),
-    ], 'grandslam -20970/-29004 Japanese guidance')
+    ], 'grandslam auth errors Japanese guidance + repair')
     # GrandSlam 注入コードを末尾に追加して install から呼ぶ。
     grandslam = open(os.path.join(hostsign_dir,
                                   'AppNextGrandSlam.m'),
