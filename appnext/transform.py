@@ -1786,6 +1786,11 @@ def step_grandslam_identity(tree, hostsign_dir):
         ![serialNumber isEqualToString:@"C02000000000"];
     if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 4 &&
         !drifted) return;""", 1),
+        # 1.6.8: 種まき先は生きているサーバーを先に
+        # （provisioning WebSocket は同一試行内で切替不可）。
+        ('    [defaults setObject:@"https://new.ani.sidestore.io"',
+         '    [defaults setObject:@"https://mac-ani.jkcoxson.com"',
+         1),
         ('    [defaults setInteger:2 forKey:@"AppNextAnisetteSeedVersion"];',
          '    [defaults setInteger:4 forKey:@"AppNextAnisetteSeedVersion"];',
          1),
