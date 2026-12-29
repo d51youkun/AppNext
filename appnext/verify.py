@@ -832,6 +832,15 @@ def main():
                    b'fallback='):
         check(f'anisette 1.6.7 trace {needle.decode()}',
               needle in support)
+    # 1.6.8: provisioning WebSocket is never intercepted
+    # (101 upgrade cannot pass through NSURLProtocol);
+    # stored anisette server is health-probed at launch.
+    for needle in (b'anisette-ws',
+                   b'websocket-passthrough=native',
+                   b'anisette-probe',
+                   b'provisioning_session'):
+        check(f'anisette 1.6.8 trace {needle.decode()}',
+              needle in support)
     check('grandslam 1.6.6 invalid response guidance trace',
           '想定と違う応答'.encode('utf-8') in support
           or '想定と違う応答'.encode('utf-16-le') in support)
