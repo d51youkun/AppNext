@@ -823,6 +823,15 @@ def main():
                    b'respkeys='):
         check(f'grandslam 1.6.6 trace {needle.decode()}',
               needle in support)
+    # 1.6.7: anisette server down (502) falls back to the
+    # next known server inside the same sign-in attempt;
+    # dead hosts are remembered and reseeding never
+    # returns to a freshly-dead server.
+    for needle in (b'anisette-fallback',
+                   b'AppNextAnisetteDeadHosts',
+                   b'fallback='):
+        check(f'anisette 1.6.7 trace {needle.decode()}',
+              needle in support)
     check('grandslam 1.6.6 invalid response guidance trace',
           '想定と違う応答'.encode('utf-8') in support
           or '想定と違う応答'.encode('utf-16-le') in support)
