@@ -645,6 +645,95 @@ void SSGrandSlamEnvironmentReset(void) {
         (long)(count + 1)]);
 }
 
+// 1.6.5: repair dispatch for the remaining Apple ID
+// sign-in / session errors, so every known failure either
+// self-heals or gets Japanese guidance (transform side)
+// without repeated password entry. Kinds:
+//   adi        -45063 ADI provisioning refused: rebuild
+//              the anisette identity like -29004.
+//   ptm401     PTM/TK 401: stale Xcode token/session.
+//              Drop the stored token (certificate kept)
+//              and re-seed, so the next sign-in fetches a
+//              fresh session instead of reusing a dead one.
+//   session    session expired / token invalid: same as
+//              ptm401.
+//   spim503    SPIM / Apple server 5xx: re-seed only;
+//              guidance says wait, do not hammer.
+//   anisette   anisette server unreachable/timeout:
+//              rotate to the next known anisette server
+//              and re-seed the rest around it.
+//   network    offline/DNS/connect/TLS (-1009/-1003/
+//              -1004/-1200): re-seed only, guidance.
+//   locked     account locked/disabled: log only, never
+//              churn identity or retry (lock risk).
+//   twofactor  2FA required/code rejected: log only,
+//              guidance; identity and token untouched.
+// Rate-limited per kind (max 5 repairs/day/kind) so a
+// persistent failure cannot loop provisioning. Passwords,
+// tokens and Apple IDs are never logged.
+void SSGrandSlamAuthRepair(NSString *kind) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    NSString *windowKey = [NSString stringWithFormat:
+        @"AppNextAuthRepairWindow-%@", kind];
+    NSString *countKey = [NSString stringWithFormat:
+        @"AppNextAuthRepairCount-%@", kind];
+    NSTimeInterval windowStart = [defaults doubleForKey:windowKey];
+    NSInteger count = [defaults integerForKey:countKey];
+    if (now - windowStart >= 24 * 60 * 60) {
+        windowStart = now;
+        count = 0;
+    }
+    if (count >= 5) {
+        SSGrandSlamLogLine([NSString stringWithFormat:
+            @"repair kind=%@ action=skipped-limit", kind]);
+        return;
+    }
+    [defaults setDouble:windowStart forKey:windowKey];
+    [defaults setInteger:count + 1 forKey:countKey];
+
+    NSString *action = @"reseed";
+    if ([kind isEqualToString:@"adi"]) {
+        SSGrandSlamSeedAnisetteSettings(defaults);
+        SSKeychainWrite(@"adiPb", nil);
+        SSKeychainWrite(@"identifier", nil);
+        [defaults removeObjectForKey:@"identifier"];
+        [defaults removeObjectForKey:@"customAnisetteDeviceID"];
+        [defaults removeObjectForKey:@"customDeviceID"];
+        action = @"identity-reset";
+    } else if ([kind isEqualToString:@"ptm401"] ||
+               [kind isEqualToString:@"session"]) {
+        SSGrandSlamSeedAnisetteSettings(defaults);
+        SSKeychainWrite(@"appleIDXcodeToken", nil);
+        action = @"token-cleared+reseed";
+    } else if ([kind isEqualToString:@"anisette"]) {
+        NSString *current = [defaults
+            stringForKey:@"menuAnisetteURL"];
+        NSArray<NSString *> *servers = @[
+            @"https://new.ani.sidestore.io",
+            @"https://mac-ani.jkcoxson.com",
+            @"https://ani.sidestore.io",
+        ];
+        NSUInteger idx = [servers indexOfObject:current];
+        NSString *next = servers[
+            (idx == NSNotFound ? 0 : idx + 1) % servers.count];
+        SSGrandSlamSeedAnisetteSettings(defaults);
+        [defaults setObject:next forKey:@"menuAnisetteURL"];
+        action = [NSString stringWithFormat:
+            @"anisette-rotate host=%@",
+            [NSURL URLWithString:next].host];
+    } else if ([kind isEqualToString:@"locked"] ||
+               [kind isEqualToString:@"twofactor"]) {
+        action = @"guidance-only";
+    } else {
+        SSGrandSlamSeedAnisetteSettings(defaults);
+    }
+    [defaults synchronize];
+    SSGrandSlamLogLine([NSString stringWithFormat:
+        @"repair kind=%@ action=%@ count=%ld",
+        kind, action, (long)(count + 1)]);
+}
+
 void SSInstallGrandSlamIdentityHook(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
