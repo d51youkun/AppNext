@@ -65,6 +65,19 @@
 // MidService provisioning pass through byte-for-byte and
 // are only logged (with response size / plist key names,
 // never values, so the next failure names its stage).
+//
+// 1.6.7: the anisette server itself was down (502 from
+// new.ani.sidestore.io and ani.sidestore.io while
+// mac-ani.jkcoxson.com answered 200, 2026-12-29). Until
+// now that ended the sign-in attempt and rotation only
+// applied to the next attempt. Requests to a known
+// anisette server are now intercepted as well: on a 5xx
+// reply or a transport failure the same request is
+// retried against the next known server inside the same
+// sign-in attempt, the failed host is remembered as dead
+// for a while, and a successful fallback becomes the
+// stored server so later attempts start on a live one.
+// The ADI identity is never touched by a server switch.
 
 static NSString *const SSGrandSlamForwardedKey =
     @"AppNextGrandSlamForwarded";
@@ -79,6 +92,19 @@ static NSString *const SSGrandSlamModernUserAgent =
     @"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
 static NSString *const SSGrandSlamDefaultSerial =
     @"C02000000000";
+// Known anisette servers, live one first (2026-12-29:
+// mac-ani answered while both sidestore.io hosts were
+// 502). Order is only a starting point; hosts that fail
+// are skipped while their dead mark is fresh.
+static NSArray<NSString *> *SSAnisetteServers(void) {
+    return @[
+        @"https://mac-ani.jkcoxson.com",
+        @"https://new.ani.sidestore.io",
+        @"https://ani.sidestore.io",
+    ];
+}
+static NSString *const SSAnisetteDeadHostsKey =
+    @"AppNextAnisetteDeadHosts";
 
 // MARK: - Diagnostic log (no secrets, ever)
 
@@ -199,6 +225,77 @@ static void SSGrandSlamLogLine(NSString *line) {
         }
         [handle closeFile];
     }
+}
+
+// MARK: - Anisette server health (1.6.7)
+
+// A host that answered 5xx / timed out stays marked dead
+// for six hours; after that it may be tried again (the
+// public servers come and go). Marks are host -> epoch.
+static BOOL SSAnisetteHostIsDead(NSString *host) {
+    if (!host.length) return NO;
+    NSDictionary *dead = [NSUserDefaults.standardUserDefaults
+        dictionaryForKey:SSAnisetteDeadHostsKey];
+    NSNumber *at = dead[host.lowercaseString];
+    if (![at isKindOfClass:NSNumber.class]) return NO;
+    return NSDate.date.timeIntervalSince1970 -
+        at.doubleValue < 6 * 60 * 60;
+}
+
+static void SSAnisetteMarkHostDead(NSString *host) {
+    if (!host.length) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *dead = [[defaults
+        dictionaryForKey:SSAnisetteDeadHostsKey] mutableCopy]
+        ?: [NSMutableDictionary dictionary];
+    dead[host.lowercaseString] =
+        @(NSDate.date.timeIntervalSince1970);
+    [defaults setObject:dead forKey:SSAnisetteDeadHostsKey];
+    [defaults synchronize];
+}
+
+static void SSAnisetteMarkHostAlive(NSString *host) {
+    if (!host.length) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *dead = [[defaults
+        dictionaryForKey:SSAnisetteDeadHostsKey] mutableCopy];
+    if (!dead[host.lowercaseString]) return;
+    [dead removeObjectForKey:host.lowercaseString];
+    [defaults setObject:dead forKey:SSAnisetteDeadHostsKey];
+    [defaults synchronize];
+}
+
+static BOOL SSAnisetteIsKnownHost(NSString *host) {
+    for (NSString *server in SSAnisetteServers()) {
+        if ([[NSURL URLWithString:server].host
+                isEqualToString:host.lowercaseString]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// Server to seed / start from: the stored one while it is
+// known and not marked dead, otherwise the first known
+// server that is not marked dead. Never hands back a
+// freshly-dead server, so reseeding cannot undo a
+// fallback (1.6.7).
+static NSString *SSAnisettePreferredServer(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *current = [defaults stringForKey:@"menuAnisetteURL"];
+    if (SSAnisetteIsKnownHost(
+            [NSURL URLWithString:current].host) &&
+        !SSAnisetteHostIsDead(
+            [NSURL URLWithString:current].host)) {
+        return current;
+    }
+    for (NSString *server in SSAnisetteServers()) {
+        if (!SSAnisetteHostIsDead(
+                [NSURL URLWithString:server].host)) {
+            return server;
+        }
+    }
+    return SSAnisetteServers().firstObject;
 }
 
 // MARK: - Identity injection
@@ -508,8 +605,9 @@ static NSString *SSGrandSlamResponseSummary(NSData *data) {
         ![scheme isEqualToString:@"http"]) {
         return NO;
     }
-    if (![request.URL.host.lowercaseString
-            isEqualToString:@"gsa.apple.com"]) {
+    NSString *host = request.URL.host.lowercaseString;
+    if (![host isEqualToString:@"gsa.apple.com"] &&
+        !SSAnisetteIsKnownHost(host)) {
         return NO;
     }
     // Requests this protocol forwards itself are tagged so
@@ -523,7 +621,146 @@ static NSString *SSGrandSlamResponseSummary(NSData *data) {
     return SSGrandSlamIdentityRequest(request);
 }
 
+// 1.6.7: forward an anisette-server request, retrying
+// the identical request (same path/query/headers/body)
+// against the next known server on 5xx or transport
+// failure, inside the same sign-in attempt. A successful
+// fallback is stored as the anisette server; failed
+// hosts are marked dead. Identity is never touched.
+- (void)startAnisetteLoadingWithHosts:
+        (NSArray<NSString *> *)hosts
+        index:(NSUInteger)index
+        body:(NSData *)body {
+    NSString *server = hosts[index];
+    NSURLComponents *components = [NSURLComponents
+        componentsWithURL:self.request.URL
+        resolvingAgainstBaseURL:NO];
+    NSURL *serverURL = [NSURL URLWithString:server];
+    components.scheme = serverURL.scheme;
+    components.host = serverURL.host;
+    components.port = serverURL.port;
+    NSMutableURLRequest *forwarded =
+        [self.request mutableCopy];
+    forwarded.URL = components.URL;
+    if (body) {
+        forwarded.HTTPBody = body;
+        forwarded.HTTPBodyStream = nil;
+        [forwarded setValue:[NSString stringWithFormat:@"%lu",
+                (unsigned long)body.length]
+            forHTTPHeaderField:@"Content-Length"];
+    }
+    // A dead server must not hang the attempt: cap each
+    // try so the fallback still happens promptly.
+    if (forwarded.timeoutInterval <= 0 ||
+        forwarded.timeoutInterval > 20) {
+        forwarded.timeoutInterval = 20;
+    }
+    [NSURLProtocol setProperty:@YES
+                        forKey:SSGrandSlamForwardedKey
+                     inRequest:forwarded];
+    NSString *host = serverURL.host;
+    NSString *path = SSGrandSlamLogToken(
+        forwarded.URL.path, 128);
+    NSURLSessionDataTask *task =
+        [[NSURLSession sharedSession]
+            dataTaskWithRequest:forwarded
+            completionHandler:^(NSData *data,
+                                NSURLResponse *response,
+                                NSError *error) {
+        NSInteger httpStatus = 0;
+        if ([response isKindOfClass:NSHTTPURLResponse.class]) {
+            httpStatus =
+                [(NSHTTPURLResponse *)response statusCode];
+        }
+        BOOL serverDown = httpStatus >= 500 ||
+            (error && error.code != NSURLErrorCancelled &&
+             error.code != NSURLErrorNotConnectedToInternet);
+        SSGrandSlamLogLine([NSString stringWithFormat:
+            @"anisette host=%@ path=%@ http=%@ error=%@ "
+            @"fallback=%@",
+            SSGrandSlamLogToken(host, 64), path,
+            httpStatus ? [NSString stringWithFormat:@"%ld",
+                (long)httpStatus] : @"-",
+            SSGrandSlamErrorToken(error),
+            serverDown && index + 1 < hosts.count
+                ? @"yes" : @"no"]);
+        self.forwardTask = nil;
+        BOOL stopped;
+        @synchronized (self) { stopped = self.stopped; }
+        if (stopped) return;
+        if (serverDown) {
+            SSAnisetteMarkHostDead(host);
+            if (index + 1 < hosts.count) {
+                [self startAnisetteLoadingWithHosts:hosts
+                    index:index + 1 body:body];
+                return;
+            }
+        } else if (!error && httpStatus > 0 &&
+                   httpStatus < 500) {
+            SSAnisetteMarkHostAlive(host);
+            NSUserDefaults *defaults =
+                NSUserDefaults.standardUserDefaults;
+            if (![[defaults stringForKey:@"menuAnisetteURL"]
+                    isEqualToString:server]) {
+                [defaults setObject:server
+                             forKey:@"menuAnisetteURL"];
+                [defaults synchronize];
+                SSGrandSlamLogLine([NSString stringWithFormat:
+                    @"repair kind=anisette "
+                    @"action=anisette-fallback host=%@ "
+                    @"identity=kept",
+                    SSGrandSlamLogToken(host, 64)]);
+            }
+        }
+        id<NSURLProtocolClient> client = self.client;
+        if (error) {
+            [client URLProtocol:self didFailWithError:error];
+        } else if (response) {
+            [client URLProtocol:self
+                didReceiveResponse:response
+                cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+            if (data.length) {
+                [client URLProtocol:self didLoadData:data];
+            }
+            [client URLProtocolDidFinishLoading:self];
+        } else {
+            [client URLProtocol:self didFailWithError:
+                [NSError errorWithDomain:@"AppNextGrandSlam"
+                    code:-1 userInfo:@{
+                        NSLocalizedDescriptionKey:
+                            @"Empty anisette response"}]];
+        }
+    }];
+    self.forwardTask = task;
+    [task resume];
+}
+
 - (void)startLoading {
+    if (SSAnisetteIsKnownHost(
+            self.request.URL.host.lowercaseString)) {
+        // Try the addressed server first, then the rest
+        // in priority order (skipping freshly-dead hosts
+        // other than the addressed one).
+        NSString *addressed = [NSString stringWithFormat:
+            @"https://%@", self.request.URL.host.lowercaseString];
+        NSMutableArray<NSString *> *hosts =
+            [NSMutableArray arrayWithObject:addressed];
+        for (NSString *server in SSAnisetteServers()) {
+            if (![server isEqualToString:addressed] &&
+                !SSAnisetteHostIsDead(
+                    [NSURL URLWithString:server].host)) {
+                [hosts addObject:server];
+            }
+        }
+        NSData *body = self.request.HTTPBody;
+        if (!body.length && self.request.HTTPBodyStream) {
+            body = SSGrandSlamDrainStream(
+                self.request.HTTPBodyStream);
+        }
+        [self startAnisetteLoadingWithHosts:hosts index:0
+                                       body:body];
+        return;
+    }
     // Identity was injected in canonicalRequestForRequest:;
     // re-applying is idempotent and covers any path that
     // skipped it, without logging the request twice.
@@ -673,7 +910,10 @@ static void SSGrandSlamSeedAnisetteSettings(
         NSUserDefaults *defaults) {
     [defaults setBool:NO forKey:@"useOnDeviceAnisette"];
     [defaults setBool:YES forKey:@"disableAnisetteRotation"];
-    [defaults setObject:@"https://new.ani.sidestore.io"
+    // 1.6.7: seed a live server, never a freshly-dead
+    // one (reseeding used to force new.ani back even
+    // while it was answering 502).
+    [defaults setObject:SSAnisettePreferredServer()
                  forKey:@"menuAnisetteURL"];
     [defaults setObject:SSGrandSlamModernClientInfo
                  forKey:@"customAnisetteClientInfo"];
@@ -810,14 +1050,15 @@ void SSGrandSlamAuthRepair(NSString *kind) {
                [kind isEqualToString:@"invalidresponse"]) {
         NSString *current = [defaults
             stringForKey:@"menuAnisetteURL"];
-        NSArray<NSString *> *servers = @[
-            @"https://new.ani.sidestore.io",
-            @"https://mac-ani.jkcoxson.com",
-            @"https://ani.sidestore.io",
-        ];
-        NSUInteger idx = [servers indexOfObject:current];
-        NSString *next = servers[
-            (idx == NSNotFound ? 0 : idx + 1) % servers.count];
+        NSArray<NSString *> *servers = SSAnisetteServers();
+        SSAnisetteMarkHostDead(
+            [NSURL URLWithString:current].host);
+        NSString *next = SSAnisettePreferredServer();
+        if ([next isEqualToString:current]) {
+            NSUInteger idx = [servers indexOfObject:current];
+            next = servers[(idx == NSNotFound ? 0 : idx + 1) %
+                           servers.count];
+        }
         SSGrandSlamSeedAnisetteSettings(defaults);
         [defaults setObject:next forKey:@"menuAnisetteURL"];
         action = [NSString stringWithFormat:
