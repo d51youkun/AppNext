@@ -1744,10 +1744,27 @@ def step_grandslam_identity(tree, hostsign_dir):
     拡張、adi.pb は消さない）と、-20970 / -29004 の日本語案内
     ＋1日1回までの修復リセット（種まき再適用のみ、adi.pb は
     保持）を入れる。証明書・ログイン状態は壊さない。
+
+    1.6.5: 実機で -20970 が消え -29004（environment mismatch）
+    になった。これは identity 注入が届いた上で、anisette
+    identity 自体が Apple に拒否されている状態（上流
+    SideStore#1862、iloader#1648、SideInstaller 2.7.3）。
+    2026-12-20 以降、シリアル番号なしで provisioning された
+    新規 identity は大半が拒否され、一度拒否された identity は
+    二度と通らない。provisioning 側の種まきが旧 client-info
+    （MacBookPro13,3 / 10.12.6、シリアルなし）のままで、GSA
+    側だけ現代化していた不整合が候補。marker 4 で種まきを
+    現代 client-info（MacBookPro17,1 / 26.2.2;25C56）＋対応
+    UA＋customAnisetteSerialNumber=C02000000000 へ揃え、
+    未ログイン時は adi.pb と identifier を一緒に消して
+    シリアル付きで再 provisioning させる。-29004 時も同じ
+    identity 作り直しを1日最大5回まで行う。ログイン済み
+    （トークンあり）の identity・証明書は壊さない。
     """
     hooks_path = os.path.join(tree, 'SideStoreSupport',
                               'SideStoreHooks.m')
-    # 種まき marker 2 -> 3（再適用）とドリフト検知拡張。
+    # 種まき marker 2 -> 4（再適用）とドリフト検知拡張。
+    # 1.6.5: provisioning 側も現代 client-info＋シリアルへ。
     replace_in_file(hooks_path, [
         ("""    NSString *clientInfo = [defaults stringForKey:@"customAnisetteClientInfo"];
     BOOL drifted = [defaults boolForKey:@"useOnDeviceAnisette"] ||
@@ -1758,26 +1775,48 @@ def step_grandslam_identity(tree, hostsign_dir):
          """    NSString *clientInfo = [defaults stringForKey:@"customAnisetteClientInfo"];
     NSString *userAgent = [defaults stringForKey:@"customAnisetteUserAgent"];
     NSString *anisetteURL = [defaults stringForKey:@"menuAnisetteURL"];
+    NSString *serialNumber = [defaults stringForKey:@"customAnisetteSerialNumber"];
     BOOL drifted = [defaults boolForKey:@"useOnDeviceAnisette"] ||
         ![defaults boolForKey:@"disableAnisetteRotation"] ||
         ![anisetteURL isEqualToString:@"https://new.ani.sidestore.io"] ||
-        ![clientInfo isEqualToString:@"<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"] ||
-        ![userAgent isEqualToString:@"akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"];
-    if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 3 &&
+        ![clientInfo isEqualToString:@"<MacBookPro17,1> <Mac OS X;26.2.2;25C56> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"] ||
+        ![userAgent isEqualToString:@"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"] ||
+        ![serialNumber isEqualToString:@"C02000000000"];
+    if ([defaults integerForKey:@"AppNextAnisetteSeedVersion"] >= 4 &&
         !drifted) return;""", 1),
         ('    [defaults setInteger:2 forKey:@"AppNextAnisetteSeedVersion"];',
-         '    [defaults setInteger:3 forKey:@"AppNextAnisetteSeedVersion"];',
+         '    [defaults setInteger:4 forKey:@"AppNextAnisetteSeedVersion"];',
          1),
-        # ログイン済み（トークンあり）なら adi.pb は消さない。
+        # 種まき本体の値も現代化＋シリアル追加。
+        ("""    [defaults setObject:@"<MacBookPro13,3> <Mac OS X;10.12.6;16G29> "
+                         "<com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                 forKey:@"customAnisetteClientInfo"];
+    [defaults setObject:@"akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
+                 forKey:@"customAnisetteUserAgent"];""",
+         """    [defaults setObject:@"<MacBookPro17,1> <Mac OS X;26.2.2;25C56> "
+                         "<com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                 forKey:@"customAnisetteClientInfo"];
+    [defaults setObject:@"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"
+                 forKey:@"customAnisetteUserAgent"];
+    [defaults setObject:@"C02000000000"
+                 forKey:@"customAnisetteSerialNumber"];""", 1),
+        # ログイン済み（トークンあり）なら identity は消さない。
+        # 未ログイン時は拒否済み identity を identifier ごと消し、
+        # シリアル付きで再 provisioning させる。
         ('    SSKeychainWrite(@"adiPb", nil);',
          '    if (!SSKeychainRead(@"appleIDXcodeToken").length) {\n'
          '        SSKeychainWrite(@"adiPb", nil);\n'
+         '        SSKeychainWrite(@"identifier", nil);\n'
+         '        [defaults removeObjectForKey:@"identifier"];\n'
+         '        [defaults removeObjectForKey:@"customAnisetteDeviceID"];\n'
+         '        [defaults removeObjectForKey:@"customDeviceID"];\n'
          '    }', 1),
-    ], 'anisette seed marker 3 + drift repair')
+    ], 'anisette seed marker 4 + serial + identity reset')
     # -20970 / -29004 日本語案内＋修復リセット（宣言＋分岐）。
     replace_in_file(hooks_path, [
         ('static NSString *SSFriendlyAuthError(NSString *text) {',
          'void SSGrandSlamFailureResetOnce(void);\n'
+         'void SSGrandSlamEnvironmentReset(void);\n'
          'static NSString *SSFriendlyAuthError(NSString *text) {', 1),
         ('    if ([lower containsString:@"-1001"] ||',
          '    if ([lower containsString:@"-20970"]) {\n'
@@ -1785,8 +1824,8 @@ def step_grandslam_identity(tree, hostsign_dir):
          '        return @"サインインに失敗しました（-20970）。パスワードが違う場合もありますが、Apple側の確認で弾かれることもあります。設定を修復したので、少し待ってからもう一度だけ試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
          '    }\n'
          '    if ([lower containsString:@"-29004"]) {\n'
-         '        SSGrandSlamFailureResetOnce();\n'
-         '        return @"Apple側の環境確認で弾かれました（-29004）。設定を修復したので、少し待ってからもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
+         '        SSGrandSlamEnvironmentReset();\n'
+         '        return @"Apple側の環境確認で弾かれました（-29004）。端末の識別情報を作り直したので、少し待ってからもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）。";\n'
          '    }\n'
          '    if ([lower containsString:@"-1001"] ||', 1),
     ], 'grandslam -20970/-29004 Japanese guidance')
@@ -1807,8 +1846,9 @@ def step_grandslam_identity(tree, hostsign_dir):
     ], 'grandslam identity hook install')
     log('  grandslam: NSURLProtocol intercept + complete Xcode '
         'identity (capp/cbid/SRL, modern client-info, '
-        'diagnostic log), anisette seed marker 3, adi.pb kept, '
-        '-20970/-29004 guidance')
+        'diagnostic log), anisette seed marker 4 (modern '
+        'client-info + serial, identity reset when signed '
+        'out), -20970/-29004 guidance')
 
 
 def step_container_names(tree):
