@@ -1166,6 +1166,9 @@ final class AppNextSignEngine: ObservableObject {
         // Profiles kept by the certificate-folder import (SideStore
         // guest home and the real app-group container).
         roots.append(documentsURL.appendingPathComponent(
+            "AppNextStore/AppGroup/group.com.SideStore.SideStore/ImportedCertificates",
+            isDirectory: true))
+        roots.append(documentsURL.appendingPathComponent(
             "SideStore/AppGroup/group.com.SideStore.SideStore/ImportedCertificates",
             isDirectory: true))
         if let groupURL = FileManager.default.containerURL(
@@ -1306,9 +1309,13 @@ final class AppNextSignEngine: ObservableObject {
                 }
             }
         }
-        // SideStore keeps its pairing file in its own Documents.
+        // The builtin store keeps its pairing file in its own
+        // Documents (AppNextStore since 1.6.6; old folder as
+        // fallback until migration has run).
+        for folder in ["AppNextStore/Documents",
+                       "SideStore/Documents"] {
         let guestDocs = documentsURL.appendingPathComponent(
-            "SideStore/Documents", isDirectory: true)
+            folder, isDirectory: true)
         for name in ["PairingFile_RemoteRP.plist",
                      "PairingFile_Lockdown.plist",
                      "ALTPairingFile.mobiledevicepairing"] {
@@ -1321,6 +1328,7 @@ final class AppNextSignEngine: ObservableObject {
             if best == nil || date > best!.2 {
                 best = (data, name, date)
             }
+        }
         }
         if let best { return (best.0, best.1) }
         // Migration fallback: the AltStore-era keychain slot.
@@ -1373,7 +1381,7 @@ final class AppNextSignEngine: ObservableObject {
                     ? "PairingFile_RemoteRP.plist"
                     : "PairingFile_Lockdown.plist"
                 let guestDocs = documentsURL.appendingPathComponent(
-                    "SideStore/Documents", isDirectory: true)
+                    "AppNextStore/Documents", isDirectory: true)
                 try? FileManager.default.createDirectory(
                     at: guestDocs, withIntermediateDirectories: true)
                 try? data.write(to: guestDocs.appendingPathComponent(guestName),
@@ -1411,6 +1419,7 @@ final class AppNextSignEngine: ObservableObject {
     private func pairingFileContents() throws -> String {
         let dirs = [
             documentsURL.appendingPathComponent("ペアリングファイル", isDirectory: true),
+            documentsURL.appendingPathComponent("AppNextStore/Documents", isDirectory: true),
             documentsURL.appendingPathComponent("SideStore/Documents", isDirectory: true),
             documentsURL.appendingPathComponent("AltContainerPairing", isDirectory: true),
             documentsURL,
