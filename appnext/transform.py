@@ -458,10 +458,10 @@ def step_builtin_stikdebug(tree):
             newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
             [lcUserDefaults removeObjectForKey:@"specifiedSideStoreContainerPath"];
             if(!newHomePath) {
-                newHomePath = [docPath stringByAppendingPathComponent:isBuiltinStikDebug ? @"StikDebug" : @"SideStore"];
+                newHomePath = [docPath stringByAppendingPathComponent:isBuiltinStikDebug ? @"StikDebug" : @"AppNextStore"];
             }
         } else {
-            newHomePath = [docPath stringByAppendingPathComponent:isBuiltinStikDebug ? @"StikDebug" : @"SideStore"];
+            newHomePath = [docPath stringByAppendingPathComponent:isBuiltinStikDebug ? @"StikDebug" : @"AppNextStore"];
         }
     } else if (bookmarkURL) {""", 1),
         # Detection + selection, gated to AppNext2 only.
@@ -616,7 +616,7 @@ final class BuiltInStikDebugAppInfo : LCAppInfo {
             }""",
          """            if self is BuiltInSideStoreAppInfo {
                 let container = LCContainer(folderName: "", name: "SideStore", isShared: false)
-                container.resolvedContainerURL = LCPath.docPath.appendingPathComponent("SideStore")
+                container.resolvedContainerURL = LCPath.docPath.appendingPathComponent("AppNextStore")
                 return [container]
             }
             if self is BuiltInStikDebugAppInfo {
@@ -1778,7 +1778,9 @@ def step_grandslam_identity(tree, hostsign_dir):
     NSString *serialNumber = [defaults stringForKey:@"customAnisetteSerialNumber"];
     BOOL drifted = [defaults boolForKey:@"useOnDeviceAnisette"] ||
         ![defaults boolForKey:@"disableAnisetteRotation"] ||
-        ![anisetteURL isEqualToString:@"https://new.ani.sidestore.io"] ||
+        (![anisetteURL isEqualToString:@"https://new.ani.sidestore.io"] &&
+         ![anisetteURL isEqualToString:@"https://mac-ani.jkcoxson.com"] &&
+         ![anisetteURL isEqualToString:@"https://ani.sidestore.io"]) ||
         ![clientInfo isEqualToString:@"<MacBookPro17,1> <Mac OS X;26.2.2;25C56> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"] ||
         ![userAgent isEqualToString:@"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"] ||
         ![serialNumber isEqualToString:@"C02000000000"];
@@ -1852,6 +1854,10 @@ def step_grandslam_identity(tree, hostsign_dir):
          '        SSGrandSlamAuthRepair(@"spim503");\n'
          '        return @"Appleのサインインサーバーが混み合っているか応答していません。少し待ってから、もう一度だけ試してください。繰り返し試さないでください。";\n'
          '    }\n'
+        '    if ([lower containsString:@"invalid response"] ||\n        [lower containsString:@"received an invalid"] ||\n        [lower containsString:@"不正な応答"]) {\n'
+        '        SSGrandSlamAuthRepair(@"invalidresponse");\n'
+        '        return [NSString stringWithFormat:@"Appleのサインインサーバーから想定と違う応答が返りました。認証補助サーバーを切り替えて修復したので、少し待ってからもう一度だけサインインを試してください。繰り返し試さないでください（証明書はそのまま使われます）。（原文：%@）", text];\n'
+        '    }\n'
          '    if ([lower containsString:@"anisette"] ||\n        [lower containsString:@"ani.sidestore"] ||\n        [lower containsString:@"jkcoxson"]) {\n'
          '        SSGrandSlamAuthRepair(@"anisette");\n'
          '        return @"認証補助サーバー（anisette）に届きませんでした。別のサーバーへ切り替えたので、少し待ってからもう一度だけサインインを試してください。";\n'
