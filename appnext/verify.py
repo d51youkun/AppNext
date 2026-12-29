@@ -841,6 +841,9 @@ def main():
                    b'provisioning_session'):
         check(f'anisette 1.6.8 trace {needle.decode()}',
               needle in support)
+    for needle in (b'anisette-get-headers transport=native',
+                   b'/v3/get_headers', b'anisette-error kind=invalid-json'):
+        check(f'anisette 1.6.9 trace {needle.decode()}', needle in support)
     check('grandslam 1.6.6 invalid response guidance trace',
           '想定と違う応答'.encode('utf-8') in support
           or '想定と違う応答'.encode('utf-16-le') in support)

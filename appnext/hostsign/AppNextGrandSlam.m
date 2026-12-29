@@ -623,6 +623,13 @@ static NSString *SSGrandSlamResponseSummary(NSData *data) {
         !SSAnisetteIsKnownHost(host)) {
         return NO;
     }
+    // The store owns this JSON POST. Keep its body/stream intact and
+    // never replay provisioning data against another host.
+    if (SSAnisetteIsKnownHost(host) &&
+        [request.URL.path hasSuffix:@"/v3/get_headers"]) {
+        SSGrandSlamLogLine(@"anisette-get-headers transport=native");
+        return NO;
+    }
     // 1.6.8: never intercept a WebSocket upgrade. The
     // anisette provisioning session (/v3/provisioning_session)
     // answers HTTP 101 and then speaks WebSocket frames;
@@ -693,7 +700,6 @@ static NSString *SSGrandSlamResponseSummary(NSData *data) {
     forwarded.URL = components.URL;
     if (body) {
         forwarded.HTTPBody = body;
-        forwarded.HTTPBodyStream = nil;
         [forwarded setValue:[NSString stringWithFormat:@"%lu",
                 (unsigned long)body.length]
             forHTTPHeaderField:@"Content-Length"];
@@ -1217,6 +1223,22 @@ static void SSAnisetteProbeStoredServer(void) {
     probe(0);
 }
 
+// ToastView assigns the detail label directly, bypassing UIAlertController.
+@implementation UILabel (AppNextAnisetteMessage)
+- (void)appNext_setStoreText:(NSString *)text {
+    if ([text isKindOfClass:NSString.class] &&
+        [text hasPrefix:@"Anisette server returned HTTP status"]) {
+        BOOL invalid = [text localizedCaseInsensitiveContainsString:@"invalid JSON"];
+        SSGrandSlamLogLine(invalid ? @"anisette-error kind=invalid-json"
+                                   : @"anisette-error kind=server");
+        text = invalid
+            ? @"認証補助サーバーが送信データを読み取れませんでした。再入力せず、診断ログを確認してください。"
+            : @"認証補助サーバーでエラーが発生しました。サインインを繰り返さないでください。";
+    }
+    [self appNext_setStoreText:text];
+}
+@end
+
 void SSInstallGrandSlamIdentityHook(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -1244,6 +1266,7 @@ void SSInstallGrandSlamIdentityHook(void) {
         swizzle(NSURLSession.class,
             @selector(uploadTaskWithRequest:fromData:),
             @selector(hook_uploadTaskWithRequest:fromData:));
+        swizzle(UILabel.class, @selector(setText:), @selector(appNext_setStoreText:));
         SSAnisetteProbeStoredServer();
         NSLog(@"[AppNext] GrandSlam Xcode-identity protocol "
               @"installed (NSURLProtocol + configuration / "
