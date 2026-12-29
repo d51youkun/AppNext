@@ -815,6 +815,23 @@ def main():
                    b'MacBookPro17,1'):
         check(f'grandslam 1.6.4 trace {needle.decode()}',
               needle in support)
+    # 1.6.6: provisioning/lookup passthrough (identity only
+    # on SRP GsService2), invalid-response repair, response
+    # shape logging; builtin store folder is AppNextStore.
+    for needle in (b'passthrough=',
+                   b'invalid-response-repair',
+                   b'respkeys='):
+        check(f'grandslam 1.6.6 trace {needle.decode()}',
+              needle in support)
+    check('grandslam 1.6.6 invalid response guidance trace',
+          '想定と違う応答'.encode('utf-8') in support
+          or '想定と違う応答'.encode('utf-16-le') in support)
+    check('builtin store folder AppNextStore trace',
+          b'AppNextStore/Documents/PairingFile_RemoteRP.plist'
+              in swiftui
+          and ('内蔵ストアフォルダ改名'.encode('utf-8') in swiftui
+               or '内蔵ストアフォルダ改名'.encode('utf-16-le')
+               in swiftui))
     # Rollback seed trace (back to working 1.4.4 defaults).
     check('rollback seed trace',
           b'AppNextRollbackSeed' in swiftui
