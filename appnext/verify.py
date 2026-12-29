@@ -750,7 +750,8 @@ def main():
                    b'useOnDeviceAnisette',
                    b'disableAnisetteRotation',
                    b'customAnisetteClientInfo',
-                   b'MacBookPro13,3',
+                   b'customAnisetteSerialNumber',
+                   b'C02000000000',
                    b'adiPb',
                    b'AppNextStore',
                    b'hook_setTitle',
@@ -782,6 +783,14 @@ def main():
           'サインインに失敗しました（-20970）'.encode('utf-8') in support
           or 'サインインに失敗しました（-20970）'.encode('utf-16-le')
           in support)
+    # 1.6.5: -29004 identity rebuild (adi.pb + identifier)
+    # with serial-seeded provisioning.
+    for needle in (b'AppNextGrandSlamEnvResetCount',
+                   b'SSGrandSlamEnvironmentReset',
+                   b'identity-reset=yes',
+                   b'serial=placeholder'):
+        check(f'grandslam 1.6.5 trace {needle.decode()}',
+              needle in support)
     # 1.6.4: NSURLProtocol interception with the complete
     # Xcode identity, modernised client-info and the
     # diagnostic log in the store process.
